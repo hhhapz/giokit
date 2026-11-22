@@ -108,6 +108,10 @@ h.ExpectPathBuilds(2, func() {
 
 It is not part of `ExpectClean`: kit's own rounded backgrounds and borders are drawn uncached, which is fine for screens that only redraw on input.
 
+### Shader Paints (`h.ExpectShadersDrawn`)
+
+A `paint.ShaderOp` that the backend cannot draw fills with its `Fallback` colour instead of failing ([shaders.md](shaders.md)), so a snapshot alone cannot tell an effect from its fallback. `h.ExpectShadersDrawn(act)` fails if any shader paint in the frames `act` drew fell back, reporting why. `h.GPUStats()` returns the GPU's running totals (`PathBuilds`, `ShaderPipelines`, `ShaderFallbacks`) and `h.ShaderErr()` the latest fallback reason. Direct3D and Metal always fall back until their shader variants are generated, so gate the check on platforms that should draw.
+
 ### Structural and Pixel Audits (`h.Audit()` / `h.ExpectClean()`)
 
 | Kind | Meaning |

@@ -661,7 +661,7 @@ func (f *Functions) TexStorage2D(target Enum, levels int, internalFormat Enum, w
 }
 
 func (f *Functions) TexSubImage2D(target Enum, level int, x, y, width, height int, format, ty Enum, data []byte) {
-	f._texSubImage2D.Invoke(int(target), level, x, y, width, height, int(format), int(ty), f.byteArrayOf(data))
+	f._texSubImage2D.Invoke(int(target), level, x, y, width, height, int(format), int(ty), f.typedArrayOf(ty, data)) // giokit: FLOAT needs a Float32Array
 }
 
 func (f *Functions) TexParameteri(target, pname Enum, param int) {

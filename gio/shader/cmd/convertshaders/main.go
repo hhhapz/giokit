@@ -33,7 +33,6 @@ func main() {
 	packageName := flag.String("package", "", "specify Go package name")
 	workdir := flag.String("work", "", "temporary working directory (default TEMP)")
 	shadersDir := flag.String("dir", "shaders", "shaders directory")
-	giokitFlags() // giokit: -paint, -targets, -o
 
 	flag.Parse()
 
@@ -219,7 +218,7 @@ func (conv *Converter) Run(out io.Writer) error {
 				return
 			}
 			base := fmt.Sprintf("z%s.%d.%s", filepath.Base(path), idx, strings.ToLower(prefix))
-			p := filepath.Join(filepath.Dir(path), base)
+			p := filepath.Join(outDir(), base) // giokit: next to -o, where it is embedded
 			genErr = os.WriteFile(p, src, 0o644)
 		}
 		for i, src := range r.Shaders {
@@ -264,7 +263,7 @@ func (conv *Converter) Run(out io.Writer) error {
 		}
 		writeEmbedded := func(src []byte, prefix, path string, idx int) {
 			base := fmt.Sprintf("z%s.%d.%s", filepath.Base(path), idx, strings.ToLower(prefix))
-			if _, err := os.Stat(base); err != nil {
+			if _, err := os.Stat(filepath.Join(outDir(), base)); err != nil { // giokit: -o
 				return
 			}
 			field := strings.ReplaceAll(base, ".", "_")
@@ -286,7 +285,7 @@ func (conv *Converter) Run(out io.Writer) error {
 		name := filepath.Base(path)
 		name = strings.ReplaceAll(name, ".", "_")
 		base := fmt.Sprintf("z%s.%d.%s", filepath.Base(path), idx, strings.ToLower(prefix))
-		if _, err := os.Stat(base); err != nil {
+		if _, err := os.Stat(filepath.Join(outDir(), base)); err != nil { // giokit: -o
 			return
 		}
 		variable := strings.ReplaceAll(base, ".", "_")

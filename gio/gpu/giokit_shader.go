@@ -16,6 +16,8 @@ package gpu
 
 import (
 	"encoding/binary"
+	"errors"
+	"fmt"
 	"image"
 	"image/color"
 	"math"
@@ -34,9 +36,11 @@ const (
 	// shaderParamsWidth is the parameter texture's width in texels; the
 	// fragment template (convertshaders' paintTemplate) hardcodes it.
 	shaderParamsWidth = 1024
-	// shaderParamsMaxRows bounds the texture height. Paints beyond it fall
-	// back to their colour.
-	shaderParamsMaxRows = 4096
+	// shaderParamsMaxRows bounds the texture height (32 MiB at most) and so
+	// the parameters collected per frame: paints past it fall back to their
+	// colour. 2048 is the smallest maximum texture size of OpenGL ES 3 and
+	// WebGL 2; devices reporting less lower it further.
+	shaderParamsMaxRows = 2048
 )
 
 // shaderBrush is the current paint.ShaderOp in a drawState.
@@ -52,7 +56,7 @@ type shaderMaterial struct {
 	pipes    *shaderPipelines // resolved by prepareShaders
 	shader   *paint.Shader
 	fallback color.NRGBA
-	base     int // first texel of the paint's block
+	base     int // first texel of the paint's block; -1 past shaderParamsMaxRows
 }
 
 // shaderOps is the frame's shader parameters.
@@ -97,6 +101,10 @@ func (d *drawOps) decodeShaderOp(r *ops.Reader, data []byte, refs []any) shaderB
 func (d *drawOps) shaderMaterial(m *material, b shaderBrush, rect f32.Rectangle, clip image.Rectangle) {
 	m.material = materialShader
 	m.shader = shaderMaterial{shader: b.shader, fallback: b.fallback, base: len(d.shaders.texels) / 4}
+	if n := 1 + (b.end-b.start+3)/4; m.shader.base+n > shaderParamsMaxRows*shaderParamsWidth {
+		m.shader.base = -1 // falls back in prepareShaders
+		return
+	}
 	sz := rect.Size()
 	if sz.X <= 0 || sz.Y <= 0 {
 		sz = f32.Pt(1, 1)
@@ -132,14 +140,20 @@ type shaderUniforms struct {
 
 // shaderRenderer holds the GPU state of shader paints.
 type shaderRenderer struct {
-	vert      driver.VertexShader
-	vertErr   error
-	pipes     map[*paint.Shader]*shaderPipelines
-	uniforms  shaderUniforms
-	params    driver.Texture
-	paramsH   int
+	vert     driver.VertexShader
+	vertErr  error
+	pipes    map[*paint.Shader]*shaderPipelines
+	uniforms shaderUniforms
+	params   driver.Texture
+	paramsH  int
+	// paramsErr is set when the device has no float textures: the first
+	// allocation failed. Later failures (growth) are per frame.
 	paramsErr error
-	builds    uint64 // pipeline sets built, for ReadStats
+
+	// For ReadStats and ShaderErr.
+	builds    uint64 // pipeline sets built successfully
+	fallbacks uint64 // shader paints drawn as their fallback colour
+	err       error  // why the latest fallback happened
 }
 
 func (s *shaderRenderer) release() {
@@ -180,21 +194,28 @@ func (r *renderer) pipelinesFor(sh *paint.Shader) *shaderPipelines {
 	}
 	p := new(shaderPipelines)
 	s.pipes[sh] = p
+	src := sh.Sources()
+	if err := r.buildPipelines(p, src); err != nil {
+		p.err = fmt.Errorf("gpu: shader %q: %w", src.Name, err)
+		p.release()
+		return p
+	}
 	s.builds++
+	return p
+}
+
+func (r *renderer) buildPipelines(p *shaderPipelines, src paint.ShaderSources) error {
+	s := &r.shaders
 	if s.vert == nil && s.vertErr == nil {
 		s.vert, s.vertErr = r.ctx.NewVertexShader(giokit.Shader_paint_vert)
 	}
 	if s.vertErr != nil {
-		p.err = s.vertErr
-		return p
+		return s.vertErr
 	}
-	src := sh.Sources()
 	for j, fsrc := range [2]shader.Sources{src.Blit, src.Cover} {
 		fsh, err := r.ctx.NewFragmentShader(fsrc)
 		if err != nil {
-			p.err = err
-			p.release()
-			return p
+			return err
 		}
 		for i, format := range []driver.TextureFormat{driver.TextureFormatOutput, driver.TextureFormatSRGBA} {
 			pipe, err := r.ctx.NewPipeline(driver.PipelineDesc{
@@ -216,51 +237,52 @@ func (r *renderer) pipelinesFor(sh *paint.Shader) *shaderPipelines {
 			})
 			if err != nil {
 				fsh.Release()
-				p.err = err
-				p.release()
-				return p
+				return err
 			}
 			p.pipes[i][j] = &pipeline{pipe, newUniformBuffer(r.ctx, byteslice.View(&s.uniforms))}
 		}
 		fsh.Release()
 	}
-	return p
+	return nil
 }
 
 // prepareShaders resolves the pipelines of the frame's shader paints,
 // turning those that cannot draw into fills of their fallback colour, and
-// uploads the parameter texture. It runs before any render pass.
+// uploads the parameter texture. It runs before any render pass. Pipelines
+// come first: a backend that cannot build them is never asked for the
+// float texture, which some backends cannot make.
 func (r *renderer) prepareShaders(d *drawOps) {
 	imgs := d.imageOps
-	any := false
-	for i := range imgs {
-		if imgs[i].material.material == materialShader {
-			any = true
-			break
-		}
-	}
-	if !any {
-		return
-	}
 	s := &r.shaders
-	texels := len(d.shaders.texels) / 4
-	rows := (texels + shaderParamsWidth - 1) / shaderParamsWidth
-	usable := rows <= shaderParamsMaxRows && r.ensureParams(rows)
+	drawn := false
 	for i := range imgs {
 		m := &imgs[i].material
 		if m.material != materialShader {
 			continue
 		}
+		if m.shader.base < 0 {
+			r.shaderFallback(m, errors.New("gpu: shader parameters exceed the frame's limit"))
+			continue
+		}
 		p := r.pipelinesFor(m.shader.shader)
-		if !usable || p.err != nil {
-			m.material = materialColor
-			m.color = f32color.LinearFromSRGB(m.shader.fallback)
-			m.uvTrans = f32.AffineId()
+		if p.err != nil {
+			r.shaderFallback(m, p.err)
 			continue
 		}
 		m.shader.pipes = p
+		drawn = true
 	}
-	if !usable {
+	if !drawn {
+		return
+	}
+	texels := len(d.shaders.texels) / 4
+	rows := (texels + shaderParamsWidth - 1) / shaderParamsWidth
+	if err := r.ensureParams(rows); err != nil {
+		for i := range imgs {
+			if m := &imgs[i].material; m.material == materialShader {
+				r.shaderFallback(m, err)
+			}
+		}
 		return
 	}
 	t := d.shaders.texels
@@ -272,31 +294,48 @@ func (r *renderer) prepareShaders(d *drawOps) {
 	r.ctx.PrepareTexture(s.params)
 }
 
-// ensureParams makes the parameter texture at least rows high, reporting
-// whether the device has float textures.
-func (r *renderer) ensureParams(rows int) bool {
+// shaderFallback turns m into a fill of its fallback colour, recording why.
+func (r *renderer) shaderFallback(m *material, err error) {
+	m.material = materialColor
+	m.color = f32color.LinearFromSRGB(m.shader.fallback)
+	m.uvTrans = f32.AffineId()
+	r.shaders.fallbacks++
+	r.shaders.err = err
+}
+
+// ensureParams makes the parameter texture at least rows high. A device
+// without float textures fails once and for all; a failed grow keeps the
+// current texture, so later frames that fit it still draw.
+func (r *renderer) ensureParams(rows int) error {
 	s := &r.shaders
 	if s.paramsErr != nil {
-		return false
+		return s.paramsErr
 	}
 	if s.params != nil && s.paramsH >= rows {
-		return true
+		return nil
+	}
+	maxRows := min(shaderParamsMaxRows, r.ctx.Caps().MaxTextureSize)
+	if rows > maxRows {
+		return fmt.Errorf("gpu: shader parameters need %d texture rows, the device has %d", rows, maxRows)
 	}
 	h := 1
 	for h < rows {
 		h *= 2
 	}
-	if s.params != nil {
-		s.params.Release()
-		s.params = nil
-	}
+	h = min(h, maxRows)
 	t, err := r.ctx.NewTexture(driver.TextureFormatRGBA32F, shaderParamsWidth, h, driver.FilterNearest, driver.FilterNearest, driver.BufferBindingTexture)
 	if err != nil {
-		s.paramsErr = err
-		return false
+		err = fmt.Errorf("gpu: shader parameter texture (%dx%d RGBA32F): %w", shaderParamsWidth, h, err)
+		if s.params == nil {
+			s.paramsErr = err
+		}
+		return err
+	}
+	if s.params != nil {
+		s.params.Release()
 	}
 	s.params, s.paramsH = t, h
-	return true
+	return nil
 }
 
 // drawShader draws one shader paint; cover selects the clip-path variant,

@@ -50,7 +50,9 @@ Our changes to upstream (the versions in `gio/UPSTREAM`), by area:
 | GPU stats | Adds `gpu.ReadStats` and `headless.Window.Stats`: shapes flattened and uploaded per GPU, for `kittest`'s path-build checks (pitfall 26). |
 | Scaled images | An image painted under an axis-aligned scale (no shear, rotation or mirroring) gets no clip path; upstream built one for any non-identity transform, so every scaled image drawn into a frame was a path upload per frame. Colour fills keep the path, which antialiases fractional edges. |
 | Headless | Falls back to WARP on Direct3D 11 without a GPU; `GIOKIT_GPU=warp` forces it. |
-| Shaders | Adds `paint.ShaderOp`: custom fragment shaders over a rectangle with per-frame float parameters, compiled by `convertshaders -paint` ([shaders.md](shaders.md)). Vulkan and OpenGL ES; other backends paint the fallback colour. |
+| Shaders | Adds `paint.ShaderOp`: custom fragment shaders over a rectangle with per-frame float parameters, compiled by `convertshaders -paint`, plus `-targets` and `-o` for the converter ([shaders.md](shaders.md)). Vulkan, OpenGL ES and WebGL 2; other backends paint the fallback colour. Adds `driver.TextureFormatRGBA32F` (Vulkan, OpenGL ES 3, WebGL 2). |
+| Vulkan descriptors | A draw rebinds the descriptor set it used last when its textures are unchanged, and descriptor writes, image barriers and buffer-to-image copies are built on the C stack (`internal/vk/giokit_desc.go`): textured draws no longer allocate. |
+| GL shader source | The Unix GL wrapper copies shader source to C memory; it passed a pointer to an unpinned Go pointer, which cgo rejects for heap strings. |
 | Web | Delivers key events from the window when no text input has focus, so shortcuts and key handlers work in the browser (upstream only listens on the hidden textarea, which is focused only for text input). |
 
 ## Patch Details

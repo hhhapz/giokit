@@ -118,6 +118,14 @@ type descPool struct {
 	texBinds   []int
 	imgBinds   []int
 	bufBinds   []int
+
+	// giokit: the set bound last this frame and the resources it holds, so
+	// a draw with the same resources rebinds it instead of writing a new
+	// one (a run of shader paints interleaved with fills).
+	last    vk.DescriptorSet
+	lastTex [texUnits]*Texture
+	lastBuf [storageUnits]*Buffer
+	lastOK  bool
 }
 
 type Buffer struct {
@@ -239,6 +247,7 @@ func (b *Backend) resetPipes() {
 		if p.desc.size > 0 {
 			p.desc.size = 0
 		}
+		p.desc.lastOK = false // giokit: its set is rewritten this frame
 	}
 }
 
@@ -681,7 +690,7 @@ func (t *Texture) Upload(offset, size image.Point, pixels []byte, stride int) {
 		vk.PIPELINE_STAGE_TRANSFER_BIT,
 		vk.ACCESS_TRANSFER_WRITE_BIT,
 	)
-	vk.CmdCopyBufferToImage(cmdBuf, stage.buf, t.img, t.layout, op)
+	vk.CmdCopyBufferToImage1(cmdBuf, stage.buf, t.img, t.layout, op) // giokit: no allocation
 	// Build mipmaps by repeating linear blits.
 	w, h := t.width, t.height
 	for i := 1; i < t.mipmaps; i++ {
@@ -758,6 +767,10 @@ func (p *descPool) release(d vk.Device) {
 }
 
 func (p *descPool) bindDescriptorSet(b *Backend, cmdBuf vk.CommandBuffer, bindPoint vk.PipelineBindPoint, texBinds [texUnits]*Texture, bufBinds [storageUnits]*Buffer) {
+	if p.lastOK && p.sameResources(texBinds, bufBinds) { // giokit
+		vk.CmdBindDescriptorSet(cmdBuf, bindPoint, p.layout, p.last)
+		return
+	}
 	if p.size == len(p.sets) {
 		l := p.descLayout
 		if l == 0 {
@@ -799,20 +812,19 @@ func (p *descPool) bindDescriptorSet(b *Backend, cmdBuf vk.CommandBuffer, bindPo
 	p.size++
 	for _, bind := range p.texBinds {
 		tex := texBinds[bind]
-		write := vk.BuildWriteDescriptorSetImage(descSet, bind, vk.DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, tex.sampler, tex.view, vk.IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)
-		vk.UpdateDescriptorSet(b.dev, write)
+		vk.UpdateDescriptorSetImage(b.dev, descSet, bind, vk.DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, tex.sampler, tex.view, vk.IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL) // giokit: no allocation
 	}
 	for _, bind := range p.imgBinds {
 		tex := texBinds[bind]
-		write := vk.BuildWriteDescriptorSetImage(descSet, bind, vk.DESCRIPTOR_TYPE_STORAGE_IMAGE, 0, tex.view, vk.IMAGE_LAYOUT_GENERAL)
-		vk.UpdateDescriptorSet(b.dev, write)
+		vk.UpdateDescriptorSetImage(b.dev, descSet, bind, vk.DESCRIPTOR_TYPE_STORAGE_IMAGE, 0, tex.view, vk.IMAGE_LAYOUT_GENERAL) // giokit: no allocation
 	}
 	for _, bind := range p.bufBinds {
 		buf := bufBinds[bind]
 		write := vk.BuildWriteDescriptorSetBuffer(descSet, bind, vk.DESCRIPTOR_TYPE_STORAGE_BUFFER, buf.buf)
 		vk.UpdateDescriptorSet(b.dev, write)
 	}
-	vk.CmdBindDescriptorSets(cmdBuf, bindPoint, p.layout, 0, []vk.DescriptorSet{descSet})
+	vk.CmdBindDescriptorSet(cmdBuf, bindPoint, p.layout, descSet) // giokit: no allocation
+	p.last, p.lastTex, p.lastBuf, p.lastOK = descSet, texBinds, bufBinds, true
 }
 
 func (t *Texture) imageBarrier(cmdBuf vk.CommandBuffer, layout vk.ImageLayout, stage vk.PipelineStageFlags, access vk.AccessFlags) {
@@ -831,7 +843,7 @@ func (t *Texture) imageBarrier(cmdBuf vk.CommandBuffer, layout vk.ImageLayout, s
 		t.layout, layout,
 		0, vk.REMAINING_MIP_LEVELS,
 	)
-	vk.CmdPipelineBarrier(cmdBuf, srcStage, stage, vk.DEPENDENCY_BY_REGION_BIT, nil, nil, []vk.ImageMemoryBarrier{b})
+	vk.CmdImageBarrier(cmdBuf, srcStage, stage, vk.DEPENDENCY_BY_REGION_BIT, b) // giokit: no allocation
 	t.layout = layout
 	t.scope.stage = stage
 	t.scope.access = access

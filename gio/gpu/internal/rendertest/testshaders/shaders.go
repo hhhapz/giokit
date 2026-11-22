@@ -24,6 +24,21 @@ var Shader_checker_frag = paint.ShaderSources{
 	},
 }
 
+// Shader_last_frag is the paint shader compiled from last.frag.
+var Shader_last_frag = paint.ShaderSources{
+	Name: "last.frag",
+	Blit: shader.Sources{
+		Name:     "last.frag",
+		Inputs:   []shader.InputLocation{{Name: "vUV", Location: 0, Semantic: "TEXCOORD", SemanticIndex: 0, Type: 0x0, Size: 2}, {Name: "vParams", Location: 2, Semantic: "TEXCOORD", SemanticIndex: 2, Type: 0x0, Size: 3}, {Name: "vOpacity", Location: 3, Semantic: "TEXCOORD", SemanticIndex: 3, Type: 0x0, Size: 1}},
+		Textures: []shader.TextureBinding{{Name: "gk_params", Binding: 0}},
+	},
+	Cover: shader.Sources{
+		Name:     "last.frag",
+		Inputs:   []shader.InputLocation{{Name: "vUV", Location: 0, Semantic: "TEXCOORD", SemanticIndex: 0, Type: 0x0, Size: 2}, {Name: "vCoverUV", Location: 1, Semantic: "TEXCOORD", SemanticIndex: 1, Type: 0x0, Size: 2}, {Name: "vParams", Location: 2, Semantic: "TEXCOORD", SemanticIndex: 2, Type: 0x0, Size: 3}, {Name: "vOpacity", Location: 3, Semantic: "TEXCOORD", SemanticIndex: 3, Type: 0x0, Size: 1}},
+		Textures: []shader.TextureBinding{{Name: "gk_params", Binding: 0}, {Name: "cover", Binding: 1}},
+	},
+}
+
 // Shader_solid_frag is the paint shader compiled from solid.frag.
 var Shader_solid_frag = paint.ShaderSources{
 	Name: "solid.frag",
@@ -87,6 +102,24 @@ var zchecker_frag_cover_glsl100es string
 //go:embed zchecker.frag.cover.glsl150
 var zchecker_frag_cover_glsl150 string
 
+//go:embed zlast.frag.blit.spirv
+var zlast_frag_blit_spirv string
+
+//go:embed zlast.frag.blit.glsl100es
+var zlast_frag_blit_glsl100es string
+
+//go:embed zlast.frag.blit.glsl150
+var zlast_frag_blit_glsl150 string
+
+//go:embed zlast.frag.cover.spirv
+var zlast_frag_cover_spirv string
+
+//go:embed zlast.frag.cover.glsl100es
+var zlast_frag_cover_glsl100es string
+
+//go:embed zlast.frag.cover.glsl150
+var zlast_frag_cover_glsl150 string
+
 //go:embed zsolid.frag.blit.spirv
 var zsolid_frag_blit_spirv string
 
@@ -148,6 +181,12 @@ func init() {
 	Shader_checker_frag.Cover.SPIRV = zchecker_frag_cover_spirv
 	Shader_checker_frag.Cover.GLSL100ES = zchecker_frag_cover_glsl100es
 	Shader_checker_frag.Cover.GLSL150 = zchecker_frag_cover_glsl150
+	Shader_last_frag.Blit.SPIRV = zlast_frag_blit_spirv
+	Shader_last_frag.Blit.GLSL100ES = zlast_frag_blit_glsl100es
+	Shader_last_frag.Blit.GLSL150 = zlast_frag_blit_glsl150
+	Shader_last_frag.Cover.SPIRV = zlast_frag_cover_spirv
+	Shader_last_frag.Cover.GLSL100ES = zlast_frag_cover_glsl100es
+	Shader_last_frag.Cover.GLSL150 = zlast_frag_cover_glsl150
 	Shader_solid_frag.Blit.SPIRV = zsolid_frag_blit_spirv
 	Shader_solid_frag.Blit.GLSL100ES = zsolid_frag_blit_glsl100es
 	Shader_solid_frag.Blit.GLSL150 = zsolid_frag_blit_glsl150

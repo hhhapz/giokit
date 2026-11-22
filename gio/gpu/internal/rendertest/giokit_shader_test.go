@@ -5,9 +5,13 @@ package rendertest
 // giokit patch: paint.ShaderOp.
 
 import (
+	"fmt"
 	"image"
 	"image/color"
 	"math"
+	"runtime"
+	"strings"
+	"sync"
 	"testing"
 
 	"github.com/hhhapz/giokit/gio/gpu/headless"
@@ -23,7 +27,47 @@ var (
 	uvShader      = paint.NewShader(testshaders.Shader_uv_frag)
 	checkerShader = paint.NewShader(testshaders.Shader_checker_frag)
 	sumShader     = paint.NewShader(testshaders.Shader_sum_frag)
+	lastShader    = paint.NewShader(testshaders.Shader_last_frag)
 )
+
+var shaderSupport struct {
+	once sync.Once
+	ok   bool
+	err  error
+}
+
+// shadersDraw reports whether this backend draws shader paints. Where it
+// does not (no generated variant, as on Direct3D and Metal until fxc and
+// xcrun build them, or no float textures), it checks that a paint fell back
+// to its colour and the GPU reported why; tests of shader output then
+// return early. Linux must draw them.
+func shadersDraw(t *testing.T) bool {
+	t.Helper()
+	shaderSupport.once.Do(func() {
+		img, w := shaderFrames(t, 1, func(o *op.Ops, _ int) {
+			paint.ShaderOp{Shader: solidShader, Params: []float32{0, 1, 0, 1}, Fallback: red}.Add(o)
+			paint.PaintOp{}.Add(o)
+		})
+		defer w.Release()
+		st, err := w.Stats(), w.ShaderErr()
+		switch got := img.RGBAAt(64, 64); {
+		case got == color.RGBA{G: 0xff, A: 0xff} && st.ShaderFallbacks == 0 && err == nil:
+			shaderSupport.ok = true
+		case got == color.RGBA{R: 0xff, A: 0xff} && st.ShaderFallbacks == 1 && err != nil:
+			shaderSupport.err = err
+		default:
+			shaderSupport.err = fmt.Errorf("probe paint is %v with %d fallbacks and error %v: neither drawn nor fallen back", got, st.ShaderFallbacks, err)
+		}
+	})
+	if shaderSupport.ok {
+		return true
+	}
+	if runtime.GOOS == "linux" || strings.HasPrefix(shaderSupport.err.Error(), "probe paint") {
+		t.Fatalf("shader paints do not draw: %v", shaderSupport.err)
+	}
+	t.Logf("shader paints fall back on this backend: %v", shaderSupport.err)
+	return false
+}
 
 // shaderFrame draws f into a fresh 128x128 window and returns the pixels
 // and the window, which the caller releases.
@@ -60,6 +104,9 @@ func expectPixel(t *testing.T, img *image.RGBA, x, y int, want color.RGBA, tol i
 }
 
 func TestShaderSolid(t *testing.T) {
+	if !shadersDraw(t) {
+		return
+	}
 	img, w := shaderFrames(t, 1, func(o *op.Ops, _ int) {
 		paint.ColorOp{Color: color.NRGBA{A: 0xff}}.Add(o)
 		paint.PaintOp{}.Add(o)
@@ -80,6 +127,9 @@ func TestShaderSolid(t *testing.T) {
 // TestShaderUV checks uv spans the innermost clip, even where an outer clip
 // or the viewport cuts the paint.
 func TestShaderUV(t *testing.T) {
+	if !shadersDraw(t) {
+		return
+	}
 	img, w := shaderFrames(t, 1, func(o *op.Ops, _ int) {
 		defer clip.Rect(image.Rect(0, 0, 96, 128)).Push(o).Pop()  // cuts the right quarter
 		defer clip.Rect(image.Rect(0, 0, 128, 256)).Push(o).Pop() // the viewport cuts the bottom half
@@ -117,6 +167,9 @@ func srgb8(v float32) uint8 {
 // TestShaderPixelSpace checks gk_origin and gk_size: two paints of one
 // framebuffer-space checkerboard line up.
 func TestShaderPixelSpace(t *testing.T) {
+	if !shadersDraw(t) {
+		return
+	}
 	img, w := shaderFrames(t, 1, func(o *op.Ops, _ int) {
 		for _, r := range []image.Rectangle{image.Rect(0, 0, 40, 128), image.Rect(40, 0, 128, 128)} {
 			c := clip.Rect(r).Push(o)
@@ -138,6 +191,9 @@ func TestShaderPixelSpace(t *testing.T) {
 // TestShaderManyParams uses 256 parameters (five op chunks) and many
 // paints with different parameters in one frame.
 func TestShaderManyParams(t *testing.T) {
+	if !shadersDraw(t) {
+		return
+	}
 	params := make([]float32, 256)
 	for i := range 64 {
 		params[4*i+0] = 1 // mean 1
@@ -167,6 +223,9 @@ func TestShaderManyParams(t *testing.T) {
 
 // TestShaderCover draws under a clip path, through the cover variant.
 func TestShaderCover(t *testing.T) {
+	if !shadersDraw(t) {
+		return
+	}
 	img, w := shaderFrames(t, 1, func(o *op.Ops, _ int) {
 		defer clip.Ellipse(image.Rect(0, 0, 128, 128)).Push(o).Pop()
 		paint.ShaderOp{Shader: solidShader, Params: []float32{0, 0, 1, 1}}.Add(o)
@@ -179,6 +238,9 @@ func TestShaderCover(t *testing.T) {
 
 // TestShaderInLayer draws into an opacity layer's SRGBA framebuffer.
 func TestShaderInLayer(t *testing.T) {
+	if !shadersDraw(t) {
+		return
+	}
 	img, w := shaderFrames(t, 1, func(o *op.Ops, _ int) {
 		paint.ColorOp{Color: color.NRGBA{A: 0xff}}.Add(o)
 		paint.PaintOp{}.Add(o)
@@ -209,11 +271,22 @@ func TestShaderFallback(t *testing.T) {
 	defer w.Release()
 	expectPixel(t, img, 10, 10, color.RGBA{R: 0xff, A: 0xff}, 0)
 	expectPixel(t, img, 100, 10, color.RGBA{G: 0xff, A: 0xff}, 0)
+	if st := w.Stats(); st.ShaderFallbacks != 2 {
+		// The nil Shader records a ColorOp; only the broken one falls back,
+		// once in each of the two frames.
+		t.Errorf("ShaderFallbacks = %d, want 2", st.ShaderFallbacks)
+	}
+	if err := w.ShaderErr(); err == nil || !strings.Contains(err.Error(), "empty.frag") {
+		t.Errorf("ShaderErr = %v, want the failure naming empty.frag", err)
+	}
 }
 
 // TestShaderAnimate changes parameters every frame across many paints:
 // no paths and only one pipeline set get built.
 func TestShaderAnimate(t *testing.T) {
+	if !shadersDraw(t) {
+		return
+	}
 	params := make([]float32, 4)
 	img, w := shaderFrames(t, 30, func(o *op.Ops, frame int) {
 		for i := range 200 {
@@ -252,5 +325,148 @@ func TestShaderAllocs(t *testing.T) {
 	record()
 	if n := testing.AllocsPerRun(10, record); n != 0 {
 		t.Errorf("recording 200 shader paints allocated %v times", n)
+	}
+}
+
+// TestShaderHeapSource builds a shader whose sources live on the Go heap
+// rather than in embedded constants (audit F5: the Unix GL wrapper passed a
+// pointer to an unpinned Go pointer to cgo).
+func TestShaderHeapSource(t *testing.T) {
+	if !shadersDraw(t) {
+		return
+	}
+	src := testshaders.Shader_solid_frag
+	for _, s := range []*shader.Sources{&src.Blit, &src.Cover} {
+		s.SPIRV = strings.Clone(s.SPIRV)
+		s.GLSL100ES = strings.Clone(s.GLSL100ES)
+		s.GLSL150 = strings.Clone(s.GLSL150)
+	}
+	sh := paint.NewShader(src)
+	img, w := shaderFrames(t, 1, func(o *op.Ops, _ int) {
+		paint.ShaderOp{Shader: sh, Params: []float32{0, 1, 0, 1}}.Add(o)
+		paint.PaintOp{}.Add(o)
+	})
+	defer w.Release()
+	expectPixel(t, img, 64, 64, color.RGBA{G: 0xff, A: 0xff}, 0)
+}
+
+// TestShaderLastParameter reads parameter vec4 254 of full-size blocks,
+// which cross parameter texture rows.
+func TestShaderLastParameter(t *testing.T) {
+	if !shadersDraw(t) {
+		return
+	}
+	params := make([]float32, paint.MaxShaderParams)
+	params[1017], params[1019] = 1, 1
+	img, w := shaderFrames(t, 1, func(o *op.Ops, _ int) {
+		for i := range 128 {
+			c := clip.Rect(image.Rect(i, 0, i+1, 128)).Push(o)
+			paint.ShaderOp{Shader: lastShader, Params: params}.Add(o)
+			paint.PaintOp{}.Add(o)
+			c.Pop()
+		}
+	})
+	defer w.Release()
+	for _, x := range []int{0, 3, 4, 64, 127} {
+		expectPixel(t, img, x, 64, color.RGBA{G: 0xff, A: 0xff}, 0)
+	}
+}
+
+// TestShaderGrowthAndReplay grows and shrinks the parameter texture across
+// frames and replays a recorded shader paint.
+func TestShaderGrowthAndReplay(t *testing.T) {
+	if !shadersDraw(t) {
+		return
+	}
+	params := make([]float32, paint.MaxShaderParams)
+	var recorded op.Ops
+	m := op.Record(&recorded)
+	paint.ShaderOp{Shader: solidShader, Params: []float32{0, 1, 0, 1}}.Add(&recorded)
+	paint.PaintOp{}.Add(&recorded)
+	call := m.Stop()
+	img, w := shaderFrames(t, 4, func(o *op.Ops, frame int) {
+		count := []int{1, 600, 3, 600}[frame]
+		for i := range count {
+			params[0], params[1], params[2], params[3] = float32(i%2), 0, float32(1-i%2), 1
+			c := clip.Rect(image.Rect(i%128, 0, i%128+1, 64)).Push(o)
+			paint.ShaderOp{Shader: solidShader, Params: params}.Add(o)
+			paint.PaintOp{}.Add(o)
+			c.Pop()
+		}
+		c := clip.Rect(image.Rect(0, 64, 128, 128)).Push(o)
+		call.Add(o)
+		c.Pop()
+	})
+	defer w.Release()
+	expectPixel(t, img, 0, 10, color.RGBA{B: 0xff, A: 0xff}, 0)
+	expectPixel(t, img, 1, 10, color.RGBA{R: 0xff, A: 0xff}, 0)
+	expectPixel(t, img, 10, 100, color.RGBA{G: 0xff, A: 0xff}, 0)
+}
+
+// TestShaderLayerUV draws in translated opacity layers that hold a second
+// paint, so they are real offscreen layers: uv still spans the clip.
+func TestShaderLayerUV(t *testing.T) {
+	if !shadersDraw(t) {
+		return
+	}
+	img, w := shaderFrames(t, 1, func(o *op.Ops, _ int) {
+		paint.Fill(o, color.NRGBA{A: 0xff})
+		for i := range 2 {
+			tr := op.Offset(image.Pt(i*64, 0)).Push(o)
+			layer := paint.PushOpacity(o, .5)
+			c := clip.Rect(image.Rect(0, 0, 64, 128)).Push(o)
+			paint.ShaderOp{Shader: uvShader}.Add(o)
+			paint.PaintOp{}.Add(o)
+			c.Pop()
+			paint.FillShape(o, color.NRGBA{B: 0xff, A: 0xff}, clip.Rect(image.Rect(0, 120, 64, 128)).Op())
+			layer.Pop()
+			tr.Pop()
+		}
+	})
+	defer w.Release()
+	for _, x := range []int{0, 31, 63} {
+		expectPixel(t, img, x, 64, color.RGBA{R: srgb8((float32(x) + .5) / 64 * .5), G: srgb8(64.5 / 128 * .5), A: 0xff}, 2)
+		expectPixel(t, img, x+64, 64, img.RGBAAt(x, 64), 0)
+	}
+}
+
+// TestShaderFrameAllocs: drawing 200 shader paints allocates no more per
+// frame than drawing 200 colour fills (audit: Vulkan rebuilt a descriptor
+// set, allocating, for every paint).
+func TestShaderFrameAllocs(t *testing.T) {
+	if !shadersDraw(t) {
+		return
+	}
+	w := newWindow(t, 128, 128)
+	defer w.Release()
+	ops := new(op.Ops)
+	params := []float32{0, 1, 0, 1}
+	frame := func(shader bool) func() {
+		return func() {
+			ops.Reset()
+			for i := range 200 {
+				c := clip.Rect(image.Rect(i%128, 0, i%128+1, 128)).Push(ops)
+				if shader {
+					paint.ShaderOp{Shader: solidShader, Params: params}.Add(ops)
+				} else {
+					paint.ColorOp{Color: green}.Add(ops)
+				}
+				paint.PaintOp{}.Add(ops)
+				c.Pop()
+			}
+			if err := w.Frame(ops); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	fills, shaders := frame(false), frame(true)
+	fills()
+	shaders()
+	nf := testing.AllocsPerRun(20, fills)
+	ns := testing.AllocsPerRun(20, shaders)
+	// One allocation of slack: headless runs each frame on a fresh locked
+	// OS thread, and the runtime allocates when it creates one.
+	if ns > nf+1 {
+		t.Errorf("a frame of 200 shader paints allocates %v times, 200 colour fills %v", ns, nf)
 	}
 }

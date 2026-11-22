@@ -25,9 +25,9 @@ var (
 	outFile     = flag.String("o", "shaders.go", "output Go file; generated shader files are written next to it")
 )
 
-// giokitFlags exists so main's flag block names the giokit flags in one
-// place; they are package variables registered at init.
-func giokitFlags() {}
+// outDir is where generated shader files go: beside the -o file, which
+// embeds them by base name.
+func outDir() string { return filepath.Dir(*outFile) }
 
 type targetSet map[string]bool
 
@@ -130,7 +130,7 @@ func (conv *Converter) runPaint(out io.Writer) error {
 		return err
 	}
 
-	dir := filepath.Dir(*outFile)
+	dir := outDir()
 	var decls, embeds, inits bytes.Buffer
 	usesRuntime := false
 	var skipped []string

@@ -1238,9 +1238,14 @@ func (f *Functions) RenderbufferStorage(target, internalformat Enum, width, heig
 }
 
 func (f *Functions) ShaderSource(s Shader, src string) {
+	// giokit: copy the source to C memory. Passing &pstr handed cgo a Go
+	// pointer to an unpinned Go pointer, which panics for sources on the Go
+	// heap (paint.ShaderOp sources an app built or loaded at run time).
 	strlen := C.GLint(len(src))
-	pstr := unsafe.StringData(src)
-	C.glShaderSource(f.glShaderSource, C.GLuint(s.V), 1, (**C.GLchar)(unsafe.Pointer(&pstr)), &strlen)
+	csrc := C.CBytes(unsafe.Slice(unsafe.StringData(src), len(src)))
+	defer C.free(csrc)
+	pstr := (*C.GLchar)(csrc)
+	C.glShaderSource(f.glShaderSource, C.GLuint(s.V), 1, &pstr, &strlen)
 }
 
 func (f *Functions) TexImage2D(target Enum, level int, internalFormat Enum, width int, height int, format Enum, ty Enum) {

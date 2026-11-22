@@ -28,14 +28,15 @@ type ShaderSources struct {
 
 // Shader is a custom fragment shader for ShaderOp. The renderer builds its
 // pipelines on first use and keeps them for its lifetime, keyed by the
-// pointer: create each Shader once (a package variable), not per frame.
-// A Shader is immutable and safe for use by any number of windows.
-// giokit patch.
+// pointer: create each Shader once (a package variable), not per frame,
+// or every new Shader costs a pipeline set until the window closes.
+// A Shader is safe for use by any number of windows. giokit patch.
 type Shader struct {
 	src ShaderSources
 }
 
-// NewShader returns a Shader for src.
+// NewShader returns a Shader for src. The Shader borrows src's reflection
+// slices: neither the caller nor users of Sources may modify them after.
 func NewShader(src ShaderSources) *Shader {
 	return &Shader{src: src}
 }
@@ -49,16 +50,20 @@ func (s *Shader) Sources() ShaderSources {
 // ColorOp: a following PaintOp fills the current clip with it. The shader
 // sees uv 0..1 across the innermost clip's bounds (gk_size and gk_origin
 // give those bounds in framebuffer pixels) and the parameters, read as
-// vec4s with gk_param. It must return premultiplied linear RGBA.
+// vec4s with gk_param(i) for i below ceil(len(Params)/4); the last vec4 is
+// zero-padded, and indices past it read other paints' data. It must return
+// premultiplied linear RGBA.
 //
 // Shaders are cosmetic: when the backend has no compiled variant (Direct3D
-// and Metal need fxc and xcrun at generation time) or pipeline creation
-// fails, the paint fills with Fallback instead. A nil Shader paints Fallback.
+// and Metal need fxc and xcrun at generation time), has no float textures,
+// or pipeline creation fails, the paint fills with Fallback instead; the
+// GPU counts it (gpu.Stats.ShaderFallbacks) and keeps the reason
+// (gpu.ShaderErr). A nil Shader paints Fallback.
 //
 // Add copies Params into the ops, so the slice can be reused; it panics
-// with more than MaxShaderParams values. Painting allocates nothing per op:
-// parameters ride in a per-frame float texture, and changing them never
-// rebuilds a path or pipeline. giokit patch.
+// with more than MaxShaderParams values. Neither recording nor drawing
+// allocates per paint: parameters ride in a per-frame float texture, and
+// changing them never rebuilds a path or pipeline. giokit patch.
 type ShaderOp struct {
 	Shader   *Shader
 	Params   []float32

@@ -20,8 +20,10 @@ layout(push_constant) uniform Block {
 	// uvTransformR2.w is the opacity.
 	vec4 uvTransformR2;
 	vec4 uvCoverTransform;
-	// params.x is the first parameter texel, params.y and params.z the
-	// reciprocal width and height of the parameter texture.
+	// params.x is the first parameter texel of the paint's block and
+	// params.y the reciprocal height of the parameter texture; params.z and
+	// params.w are unused. The texture's width is fixed (gk_paramsWidth in
+	// convertshaders' paint template, shaderParamsWidth in package gpu).
 	vec4 params;
 } _block;
 

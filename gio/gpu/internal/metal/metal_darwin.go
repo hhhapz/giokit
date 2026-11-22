@@ -613,6 +613,12 @@ func (b *Backend) Release() {
 }
 
 func (b *Backend) NewTexture(format driver.TextureFormat, width, height int, minFilter, magFilter driver.TextureFilter, bindings driver.BufferBinding) (driver.Texture, error) {
+	if format == driver.TextureFormatRGBA32F {
+		// giokit: not implemented here (Upload assumes 4-byte texels); an
+		// error makes paint.ShaderOp fall back instead of pixelFormatFor
+		// panicking.
+		return nil, errors.New("metal: RGBA32F textures are not supported")
+	}
 	mformat := pixelFormatFor(format)
 	var usage C.MTLTextureUsage
 	if bindings&(driver.BufferBindingTexture|driver.BufferBindingShaderStorageRead) != 0 {

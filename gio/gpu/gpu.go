@@ -68,6 +68,7 @@ type renderer struct {
 	layers        packer
 	layerFBOs     fboSet
 	blank         driver.Texture // 1x1 transparent, for streams with nothing drawable (giokit patch)
+	shaders       shaderRenderer // paint.ShaderOp pipelines and parameters (giokit patch)
 }
 
 type drawOps struct {
@@ -83,7 +84,8 @@ type drawOps struct {
 	imageOps     []imageOp
 	pathOps      []*pathOp
 	pathOpCache  []pathOp
-	pathBuilds   uint64 // giokit: shapes flattened and uploaded, for ReadStats
+	pathBuilds   uint64    // giokit: shapes flattened and uploaded, for ReadStats
+	shaders      shaderOps // giokit: paint.ShaderOp parameters
 	qs           quadSplitter
 	pathCache    *opCache
 }
@@ -117,6 +119,8 @@ type drawState struct {
 	stop2  f32.Point
 	color1 color.NRGBA
 	color2 color.NRGBA
+
+	shader shaderBrush // giokit: current paint.ShaderOp
 }
 
 type pathOp struct {
@@ -182,6 +186,8 @@ type material struct {
 	data    imageOpData
 	tex     driver.Texture
 	uvTrans f32.Affine2D
+	// For materialShader (giokit).
+	shader shaderMaterial
 }
 
 const (
@@ -340,6 +346,7 @@ const (
 	materialColor materialType = iota
 	materialLinearGradient
 	materialTexture
+	materialShader // giokit: paint.ShaderOp
 )
 
 // New creates a GPU for the given API.
@@ -426,6 +433,7 @@ func (g *gpu) frame(target RenderTarget) error {
 	g.stencilTimer.end()
 	g.coverTimer.begin()
 	g.renderer.uploadImages(g.cache, g.drawOps.imageOps)
+	g.renderer.prepareShaders(&g.drawOps) // giokit: paint.ShaderOp
 	g.renderer.prepareDrawOps(g.drawOps.imageOps)
 	g.drawOps.layers = g.renderer.packLayers(g.drawOps.layers)
 	g.renderer.drawLayers(g.drawOps.layers, g.drawOps.imageOps)
@@ -678,6 +686,7 @@ func (r *renderer) release() {
 	if r.blank != nil {
 		r.blank.Release()
 	}
+	r.shaders.release() // giokit
 	r.pather.release()
 	r.blitter.release()
 	r.layerFBOs.delete(r.ctx, 0)
@@ -1058,6 +1067,7 @@ func (d *drawOps) reset(viewport image.Point) {
 	d.transStack = d.transStack[:0]
 	d.layers = d.layers[:0]
 	d.opacityStack = d.opacityStack[:0]
+	d.shaders.reset() // giokit
 }
 
 func (d *drawOps) collect(root *op.Ops, viewport image.Point) {
@@ -1238,11 +1248,19 @@ loop:
 		case ops.TypeImage:
 			state.matType = materialTexture
 			state.image = decodeImageOp(encOp.Data, encOp.Refs)
+		case ops.TypeShader: // giokit: paint.ShaderOp
+			state.matType = materialShader
+			state.shader = d.decodeShaderOp(r, encOp.Data, encOp.Refs)
 		case ops.TypePaint:
 			// Transform (if needed) the painting rectangle and if so generate a clip path,
 			// for those cases also compute a partialTrans that maps texture coordinates between
 			// the new bounding rectangle and the transformed original paint rectangle.
 			t, off := transformOffset(state.t)
+			// giokit: a shader's rectangle is the innermost clip's bounds.
+			shaderRect := viewport
+			if state.cpath != nil {
+				shaderRect = state.cpath.bounds.Add(state.cpath.off)
+			}
 			// Fill the clip area, unless the material is a (bounded) image.
 			// TODO: Find a tighter bound.
 			inf := float32(1e6)
@@ -1270,6 +1288,9 @@ loop:
 
 			bounds := cl.Round()
 			mat := state.materialFor(bnd, off, partialTrans, bounds)
+			if state.matType == materialShader { // giokit
+				d.shaderMaterial(&mat, state.shader, shaderRect, bounds)
+			}
 
 			rect := state.cpath == nil || state.cpath.rect
 			if bounds.Min == (image.Point{}) && bounds.Max == d.viewport && rect && mat.opaque && (mat.material == materialColor) && len(d.opacityStack) == 0 {
@@ -1416,6 +1437,10 @@ func (r *renderer) drawOps(isFBO bool, opOff, viewport image.Point, ops []imageO
 		}
 		switch img.clipType {
 		case clipTypeNone:
+			if m.material == materialShader { // giokit
+				r.drawShader(m, isFBO, false, scale, off, f32.Point{}, f32.Point{})
+				continue
+			}
 			p := r.blitter.pipelines[fboIdx][m.material]
 			r.ctx.BindPipeline(p.pipeline)
 			r.ctx.BindVertexBuffer(r.blitter.quadVerts, 0)
@@ -1435,6 +1460,10 @@ func (r *renderer) drawOps(isFBO bool, opOff, viewport image.Point, ops []imageO
 			Max: img.place.Pos.Add(drc.Size()),
 		}
 		coverScale, coverOff := texSpaceTransform(f32.FRect(uv), fbo.size)
+		if m.material == materialShader { // giokit
+			r.drawShader(m, isFBO, true, scale, off, coverScale, coverOff)
+			continue
+		}
 		p := r.pather.coverer.pipelines[fboIdx][m.material]
 		r.ctx.BindPipeline(p.pipeline)
 		r.ctx.BindVertexBuffer(r.blitter.quadVerts, 0)

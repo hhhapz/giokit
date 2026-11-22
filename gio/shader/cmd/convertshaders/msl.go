@@ -13,6 +13,7 @@ import (
 
 // MSL is hlsl compiler that targets the Metal shading language
 type MSL struct {
+	Skip    bool // giokit: left out by -targets
 	WorkDir WorkDir
 }
 
@@ -25,6 +26,9 @@ type MetalLibs struct {
 
 // Compile compiles the input .metal program and converts it into .metallib libraries.
 func (msl *MSL) Compile(path, variant string, src, srcIOS []byte) (MetalLibs, error) {
+	if msl.Skip { // giokit
+		return MetalLibs{}, exec.ErrNotFound
+	}
 	base := msl.WorkDir.Path(filepath.Base(path), variant)
 	pathinMacOS := base + ".macos.metal"
 	pathinIOS := base + ".ios.metal"

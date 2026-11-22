@@ -33,6 +33,7 @@ func main() {
 	packageName := flag.String("package", "", "specify Go package name")
 	workdir := flag.String("work", "", "temporary working directory (default TEMP)")
 	shadersDir := flag.String("dir", "shaders", "shaders directory")
+	giokitFlags() // giokit: -paint, -targets, -o
 
 	flag.Parse()
 
@@ -57,19 +58,19 @@ func main() {
 
 	var out bytes.Buffer
 	conv := NewConverter(work, *packageName, *shadersDir)
-	if err := conv.Run(&out); err != nil {
+	if err := conv.giokitRun(&out); err != nil { // giokit: was conv.Run
 		fmt.Fprintf(os.Stderr, "%v\n", err)
 		cleanup()
 		os.Exit(1)
 	}
 
-	if err := ioutil.WriteFile("shaders.go", out.Bytes(), 0644); err != nil {
+	if err := ioutil.WriteFile(*outFile, out.Bytes(), 0644); err != nil { // giokit: -o
 		fmt.Fprintf(os.Stderr, "failed to create shaders: %v\n", err)
 		cleanup()
 		os.Exit(1)
 	}
 
-	cmd := exec.Command("gofmt", "-s", "-w", "shaders.go")
+	cmd := exec.Command("gofmt", "-s", "-w", *outFile) // giokit: -o
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	if err := cmd.Run(); err != nil {
 		fmt.Fprintf(os.Stderr, "formatting shaders.go failed: %v\n", err)

@@ -535,6 +535,9 @@ func (b *Backend) newBlendState(desc driver.BlendDesc) (*d3d11.BlendState, error
 }
 
 func (b *Backend) NewVertexShader(src shader.Sources) (driver.VertexShader, error) {
+	if src.DXBC == "" { // giokit: a shader generated without this target
+		return nil, fmt.Errorf("d3d11: shader %q has no DXBC", src.Name)
+	}
 	vs, err := b.dev.CreateVertexShader([]byte(src.DXBC))
 	if err != nil {
 		return nil, err
@@ -543,6 +546,9 @@ func (b *Backend) NewVertexShader(src shader.Sources) (driver.VertexShader, erro
 }
 
 func (b *Backend) NewFragmentShader(src shader.Sources) (driver.FragmentShader, error) {
+	if src.DXBC == "" { // giokit: a shader generated without this target
+		return nil, fmt.Errorf("d3d11: shader %q has no DXBC", src.Name)
+	}
 	fs, err := b.dev.CreatePixelShader([]byte(src.DXBC))
 	if err != nil {
 		return nil, err

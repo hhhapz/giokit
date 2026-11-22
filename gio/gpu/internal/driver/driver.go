@@ -162,6 +162,10 @@ const (
 	TextureFormatRGBA8
 	// TextureFormatOutput denotes the format used by the output framebuffer.
 	TextureFormatOutput
+	// TextureFormatRGBA32F holds four float32 channels, sampled with
+	// FilterNearest only (giokit patch: paint.ShaderOp parameters). Backends
+	// without it return an error from NewTexture.
+	TextureFormatRGBA32F
 )
 
 const (

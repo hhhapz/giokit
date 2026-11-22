@@ -77,6 +77,9 @@ const (
 	TypeSemanticSelected
 	TypeSemanticEnabled
 	TypeActionInput
+	// giokit: paint.ShaderOp and its parameter chunks.
+	TypeShader
+	TypeShaderData
 )
 
 type StackID struct {
@@ -153,6 +156,8 @@ const (
 	TypeSemanticSelectedLen = 2
 	TypeSemanticEnabledLen  = 2
 	TypeActionInputLen      = 1 + 1
+	TypeShaderLen           = 1 + 4 + 4                   // giokit: fallback NRGBA, parameter count
+	TypeShaderDataLen       = 1 + 4*ShaderDataChunkFloats // giokit
 )
 
 func (op *ClipOp) Decode(data []byte) {
@@ -426,6 +431,8 @@ var opProps = [0x100]opProp{
 	TypeSemanticSelected: {Size: TypeSemanticSelectedLen, NumRefs: 0},
 	TypeSemanticEnabled:  {Size: TypeSemanticEnabledLen, NumRefs: 0},
 	TypeActionInput:      {Size: TypeActionInputLen, NumRefs: 0},
+	TypeShader:           {Size: TypeShaderLen, NumRefs: 1},     // giokit
+	TypeShaderData:       {Size: TypeShaderDataLen, NumRefs: 0}, // giokit
 }
 
 func (t OpType) props() (size, numRefs uint32) {

@@ -1,0 +1,21 @@
+#version 150
+
+uniform sampler2D gk_params;
+
+in vec2 vUV;
+out vec4 fragColor;
+in float vOpacity;
+in vec3 vParams;
+
+vec4 shade(vec2 uv)
+{
+    return vec4(uv, 0.0, 1.0);
+}
+
+void main()
+{
+    vec2 param = vUV;
+    vec4 c = shade(param);
+    fragColor = c * vOpacity;
+}
+

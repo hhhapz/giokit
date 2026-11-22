@@ -1,0 +1,45 @@
+#version 150
+
+uniform sampler2D gk_params;
+uniform sampler2D cover;
+
+in vec3 vParams;
+in vec2 vUV;
+in vec2 vCoverUV;
+out vec4 fragColor;
+in float vOpacity;
+
+vec4 gk_texel(float i)
+{
+    float k = floor(vParams.x + 0.5) + i;
+    float y = floor(k / 1024.0);
+    float x = k - (y * 1024.0);
+    return texture(gk_params, vec2((x + 0.5) / 1024.0, (y + 0.5) * vParams.y));
+}
+
+vec4 gk_param(int i)
+{
+    float param = float(i) + 1.0;
+    return gk_texel(param);
+}
+
+vec4 shade(vec2 uv)
+{
+    vec4 s = vec4(0.0);
+    for (int i = 0; i < 64; i++)
+    {
+        int param = i;
+        s += gk_param(param);
+    }
+    s /= vec4(64.0);
+    return vec4(s.xyz, 1.0);
+}
+
+void main()
+{
+    vec2 param = vUV;
+    vec4 c = shade(param);
+    c *= min(abs(texture(cover, vCoverUV).x), 1.0);
+    fragColor = c * vOpacity;
+}
+

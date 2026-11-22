@@ -1,0 +1,25 @@
+#version 100
+precision highp float;
+precision highp int;
+
+uniform highp sampler2D cover;
+uniform highp sampler2D gk_params;
+
+varying highp vec2 vUV;
+varying highp vec2 vCoverUV;
+varying highp float vOpacity;
+varying highp vec3 vParams;
+
+highp vec4 shade(highp vec2 uv)
+{
+    return vec4(uv, 0.0, 1.0);
+}
+
+void main()
+{
+    highp vec2 param = vUV;
+    highp vec4 c = shade(param);
+    c *= min(abs(texture2D(cover, vCoverUV).x), 1.0);
+    gl_FragData[0] = c * vOpacity;
+}
+

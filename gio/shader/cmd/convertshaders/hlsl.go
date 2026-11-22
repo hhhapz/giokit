@@ -15,6 +15,7 @@ import (
 
 // FXC is hlsl compiler that targets ShaderModel 5.x and lower.
 type FXC struct {
+	Skip    bool // giokit: left out by -targets
 	Bin     string
 	WorkDir WorkDir
 }
@@ -23,6 +24,9 @@ func NewFXC() *FXC { return &FXC{Bin: "fxc.exe"} }
 
 // Compile compiles the input shader.
 func (fxc *FXC) Compile(path, variant string, input []byte, entryPoint string, profileVersion string) ([]byte, error) {
+	if fxc.Skip { // giokit
+		return nil, exec.ErrNotFound
+	}
 	base := fxc.WorkDir.Path(filepath.Base(path), variant, profileVersion)
 	pathin := base + ".in"
 	pathout := base + ".out"

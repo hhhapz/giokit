@@ -50,6 +50,7 @@ Our changes to upstream (the versions in `gio/UPSTREAM`), by area:
 | GPU stats | Adds `gpu.ReadStats` and `headless.Window.Stats`: shapes flattened and uploaded per GPU, for `kittest`'s path-build checks (pitfall 26). |
 | Scaled images | An image painted under an axis-aligned scale (no shear, rotation or mirroring) gets no clip path; upstream built one for any non-identity transform, so every scaled image drawn into a frame was a path upload per frame. Colour fills keep the path, which antialiases fractional edges. |
 | Headless | Falls back to WARP on Direct3D 11 without a GPU; `GIOKIT_GPU=warp` forces it. |
+| Shaders | Adds `paint.ShaderOp`: custom fragment shaders over a rectangle with per-frame float parameters, compiled by `convertshaders -paint` ([shaders.md](shaders.md)). Vulkan and OpenGL ES; other backends paint the fallback colour. |
 | Web | Delivers key events from the window when no text input has focus, so shortcuts and key handlers work in the browser (upstream only listens on the hidden textarea, which is focused only for text input). |
 
 ## Patch Details

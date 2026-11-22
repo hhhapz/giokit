@@ -794,6 +794,9 @@ func splitErr(o C.CFTypeAndError) (C.CFTypeRef, error) {
 }
 
 func (b *Backend) newShader(src shader.Sources) (*Shader, error) {
+	if src.MetalLib == "" { // giokit: an app shader generated without this target
+		return nil, fmt.Errorf("metal: shader %q has no metallib", src.Name)
+	}
 	vsrc := src.MetalLib
 	cname := C.CString(src.Name)
 	defer C.free(unsafe.Pointer(cname))

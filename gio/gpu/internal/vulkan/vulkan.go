@@ -572,6 +572,9 @@ func createPipelineLayout(d vk.Device, src shader.Sources, ranges []vk.PushConst
 }
 
 func (b *Backend) newShader(src shader.Sources, stage vk.ShaderStageFlags) (*Shader, error) {
+	if src.SPIRV == "" { // giokit: an app shader generated without this target
+		return nil, fmt.Errorf("vulkan: shader %q has no SPIR-V", src.Name)
+	}
 	mod, err := vk.CreateShaderModule(b.dev, src.SPIRV)
 	if err != nil {
 		return nil, err
@@ -653,11 +656,15 @@ func (b *Backend) DispatchCompute(x, y, z int) {
 }
 
 func (t *Texture) Upload(offset, size image.Point, pixels []byte, stride int) {
+	bpp := 4
+	if t.format == vk.FORMAT_R32G32B32A32_SFLOAT { // giokit: float texels
+		bpp = 16
+	}
 	if stride == 0 {
-		stride = size.X * 4
+		stride = size.X * bpp
 	}
 	cmdBuf := t.backend.ensureCmdBuf()
-	dstStride := size.X * 4
+	dstStride := size.X * bpp
 	n := size.Y * dstStride
 	stage, mem, off := t.backend.stagingBuffer(n)
 	var srcOff, dstOff int
@@ -668,7 +675,7 @@ func (t *Texture) Upload(offset, size image.Point, pixels []byte, stride int) {
 		dstOff += dstStride
 		srcOff += stride
 	}
-	op := vk.BuildBufferImageCopy(off, dstStride/4, offset.X, offset.Y, size.X, size.Y)
+	op := vk.BuildBufferImageCopy(off, dstStride/bpp, offset.X, offset.Y, size.X, size.Y)
 	t.imageBarrier(cmdBuf,
 		vk.IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
 		vk.PIPELINE_STAGE_TRANSFER_BIT,
@@ -1169,6 +1176,8 @@ func formatFor(format driver.TextureFormat) vk.Format {
 		return vk.FORMAT_R8G8B8A8_SRGB
 	case driver.TextureFormatFloat:
 		return vk.FORMAT_R16_SFLOAT
+	case driver.TextureFormatRGBA32F: // giokit: paint.ShaderOp parameters
+		return vk.FORMAT_R32G32B32A32_SFLOAT
 	default:
 		panic("unsupported texture format")
 	}

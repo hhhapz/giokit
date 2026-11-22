@@ -44,7 +44,7 @@ Put detail in `docs/`, and add a pitfall here only as a one-line rule.
 - **`media/`:** separate module (cgo, FFmpeg): video decoder for `paint.Stream`/
   `video.Video`, with hardware decode and optional zero-copy DMA-BUF import.
 - **`docs/`:** `getting-started.md`, `architecture.md`, `components.md`,
-  `testing.md`, `pitfalls.md`, `gio-patches.md`, `static-ffmpeg.md` (`-tags
+  `testing.md`, `pitfalls.md`, `gio-patches.md`, `shaders.md`, `static-ffmpeg.md` (`-tags
   ffmpeg_static`, `scripts/ffmpeg-static.sh`).
 
 ## Commands

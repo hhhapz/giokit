@@ -717,6 +717,13 @@ func (b *Backend) NewTexture(format driver.TextureFormat, width, height int, min
 		tex.triple = b.srgbaTriple
 	case driver.TextureFormatRGBA8:
 		tex.triple = textureTriple{gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE}
+	case driver.TextureFormatRGBA32F: // giokit: paint.ShaderOp parameters
+		t, err := b.rgba32fTriple()
+		if err != nil {
+			tex.Release()
+			return nil, err
+		}
+		tex.triple = t
 	default:
 		return nil, errors.New("unsupported texture format")
 	}
@@ -1271,13 +1278,14 @@ func (t *texture) Release() {
 }
 
 func (t *texture) Upload(offset, size image.Point, pixels []byte, stride int) {
-	if min := size.X * size.Y * 4; min > len(pixels) {
+	bpp := t.bytesPerPixel() // giokit: float texels
+	if min := size.X * size.Y * bpp; min > len(pixels) {
 		panic(fmt.Errorf("size %d larger than data %d", min, len(pixels)))
 	}
 	t.backend.BindTexture(0, t)
 	// WebGL 1 doesn't support UNPACK_ROW_LENGTH != 0. Avoid it if possible.
 	rowLen := 0
-	if n := stride / 4; n != size.X {
+	if n := stride / bpp; stride != 0 && n != size.X { // giokit: stride 0 is tight
 		rowLen = n
 	}
 	t.backend.glstate.pixelStorei(t.backend.funcs, gl.UNPACK_ROW_LENGTH, rowLen)

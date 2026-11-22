@@ -1,0 +1,48 @@
+#version 100
+precision highp float;
+precision highp int;
+
+uniform highp sampler2D gk_params;
+
+varying highp vec3 vParams;
+varying highp vec2 vUV;
+varying highp float vOpacity;
+
+highp vec4 gk_texel(highp float i)
+{
+    highp float k = floor(vParams.x + 0.5) + i;
+    highp float y = floor(k / 1024.0);
+    highp float x = k - (y * 1024.0);
+    return texture2D(gk_params, vec2((x + 0.5) / 1024.0, (y + 0.5) * vParams.y));
+}
+
+highp vec2 gk_origin()
+{
+    highp float param = 0.0;
+    return gk_texel(param).xy;
+}
+
+highp vec2 gk_size()
+{
+    highp float param = 0.0;
+    return gk_texel(param).zw;
+}
+
+highp vec4 shade(highp vec2 uv)
+{
+    highp vec2 px = gk_origin() + (uv * gk_size());
+    highp vec2 cell = floor(px / vec2(16.0));
+    if (mod(cell.x + cell.y, 2.0) < 0.5)
+    {
+        return vec4(1.0, 0.0, 0.0, 1.0);
+    }
+    return vec4(0.0, 0.0, 1.0, 1.0);
+}
+
+void main()
+{
+    highp vec2 param = vUV;
+    highp vec4 c = shade(param);
+    gl_FragData[0] = c * vOpacity;
+}
+

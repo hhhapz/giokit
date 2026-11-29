@@ -6,6 +6,7 @@ package key
 import (
 	"image"
 	"strings"
+	"time"
 
 	"github.com/hhhapz/giokit/gio/f32"
 	"github.com/hhhapz/giokit/gio/internal/ops"
@@ -114,6 +115,11 @@ type Event struct {
 	Modifiers Modifiers
 	// State is the state of the key when the event was fired.
 	State State
+	// Time is when the platform says the key changed, on a clock of its own
+	// that only intervals can be read from, like [pointer.Event.Time]. It is
+	// zero for events the platform gave no time, such as synthesized ones.
+	// giokit: games need to know how long a key was held, finer than a frame.
+	Time time.Duration
 }
 
 // An EditEvent requests an edit by an input method.

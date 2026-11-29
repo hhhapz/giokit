@@ -1319,9 +1319,13 @@ func gio_onKeyboardKey(data unsafe.Pointer, keyboard *C.struct_wl_keyboard, seri
 	for _, e := range events {
 		if ee, ok := e.(key.EditEvent); ok {
 			w.w.EditorInsert(ee.Text)
-		} else {
-			w.ProcessEvent(e)
+			continue
 		}
+		if ke, ok := e.(key.Event); ok {
+			ke.Time = t // giokit: key times
+			e = ke
+		}
+		w.ProcessEvent(e)
 	}
 	if state != C.WL_KEYBOARD_KEY_STATE_PRESSED {
 		return

@@ -327,6 +327,7 @@ func windowProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) uintptr
 				Name:      n,
 				Modifiers: getModifiers(),
 				State:     key.Press,
+				Time:      windows.GetMessageTime(), // giokit: key times
 			}
 			if lParam&(1<<24) == 0 { // not an extended key: the typing area
 				e.Code = key.Code(keylayout.Evdev(uint32(lParam>>16) & 0xff))

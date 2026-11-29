@@ -412,6 +412,7 @@ type cmdKeys struct {
 	eventStr  string
 	eventMods key.Modifiers
 	eventCode key.Code
+	eventTime time.Duration // giokit: key times
 }
 
 // launched is closed when applicationDidFinishLaunching is called.
@@ -641,6 +642,7 @@ func gio_onKeys(h C.uintptr_t, event C.CFTypeRef, cstr C.CFTypeRef, ti C.double,
 		w.cmdKeys.eventStr = str
 		w.cmdKeys.eventMods = kmods
 		w.cmdKeys.eventCode = code
+		w.cmdKeys.eventTime = time.Duration(float64(ti) * float64(time.Second))
 		C.interpretKeyEvents(w.view, event)
 	}
 	for _, k := range str {
@@ -650,6 +652,7 @@ func gio_onKeys(h C.uintptr_t, event C.CFTypeRef, cstr C.CFTypeRef, ti C.double,
 				Code:      code,
 				Modifiers: kmods,
 				State:     ks,
+				Time:      time.Duration(float64(ti) * float64(time.Second)), // giokit: key times
 			}
 			if keyDown {
 				w.keysDown[ke.Name] = struct{}{}
@@ -687,6 +690,7 @@ func gio_onCommandBySelector(h C.uintptr_t) C.bool {
 			Code:      ev.eventCode,
 			Modifiers: ev.eventMods,
 			State:     key.Press,
+			Time:      ev.eventTime, // giokit: key times
 		}
 		handled = w.processEvent(ke) || handled
 	}

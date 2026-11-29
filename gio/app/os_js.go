@@ -624,6 +624,8 @@ func (w *window) keyEvent(e js.Value, ks key.State) {
 			Name:      n,
 			Modifiers: modifiersFor(e),
 			State:     ks,
+			// giokit: key times, keeping the fraction of a millisecond.
+			Time: time.Duration(e.Get("timeStamp").Float() * float64(time.Millisecond)),
 		}
 		if c := key.Code(e.Get("code").String()); c.Valid() {
 			cmd.Code = c

@@ -642,9 +642,13 @@ func (h *x11EventHandler) handleEvents() bool {
 				for _, e := range events {
 					if ee, ok := e.(key.EditEvent); ok {
 						w.w.EditorInsert(ee.Text)
-					} else {
-						w.ProcessEvent(e)
+						continue
 					}
+					if ke, ok := e.(key.Event); ok {
+						ke.Time = time.Duration(kevt.time) * time.Millisecond // giokit: key times
+						e = ke
+					}
+					w.ProcessEvent(e)
 				}
 			}
 		case C.ButtonPress, C.ButtonRelease:

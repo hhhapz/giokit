@@ -1051,7 +1051,8 @@ func Java_org_gioui_GioView_onKeyEvent(env *C.JNIEnv, class C.jclass, handle C.j
 		if pressed == C.JNI_TRUE {
 			state = key.Press
 		}
-		w.processEvent(key.Event{Name: n, Modifiers: mods, State: state})
+		// giokit: key times.
+		w.processEvent(key.Event{Name: n, Modifiers: mods, State: state, Time: time.Duration(t) * time.Millisecond})
 	}
 	// A control character is a key event, as Enter is (gio#224), and a chord with
 	// Ctrl or Meta is a shortcut, not text.

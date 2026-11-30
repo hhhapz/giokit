@@ -12,6 +12,8 @@ import (
 	"github.com/hhhapz/giokit/gio/io/input"
 )
 
+const fileDropMIME = "text/uri-list"
+
 func fileDropEvent(pos f32.Point, paths []string) input.DropEvent {
 	var data strings.Builder
 	for _, path := range paths {
@@ -33,7 +35,7 @@ func fileDropEvent(pos f32.Point, paths []string) input.DropEvent {
 	list := data.String()
 	return input.DropEvent{
 		Position: pos,
-		Type:     "text/uri-list",
+		Type:     fileDropMIME,
 		Open: func() io.ReadCloser {
 			return io.NopCloser(strings.NewReader(list))
 		},

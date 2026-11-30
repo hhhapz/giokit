@@ -1,6 +1,7 @@
 /shots/
 *.png
 !testdata/golden/*.png
+!docs/img/*.png
 *.test
 *.log
 *.prof

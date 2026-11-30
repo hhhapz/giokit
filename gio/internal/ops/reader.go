@@ -75,6 +75,9 @@ func (r *Reader) ResetAt(ops *Ops, pc PC) {
 	r.ops = ops
 }
 
+// Deferred reports whether Decode has reached deferred operations.
+func (r *Reader) Deferred() bool { return r.deferDone }
+
 func (r *Reader) Decode() (EncodedOp, bool) {
 	if r.ops == nil {
 		return EncodedOp{}, false

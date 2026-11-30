@@ -90,7 +90,8 @@ type intersectUniforms struct {
 }
 
 type fboSet struct {
-	fbos []FBO
+	fbos   []FBO
+	filter driver.TextureFilter
 }
 
 type FBO struct {
@@ -250,42 +251,41 @@ func newStenciler(ctx driver.Device) *stenciler {
 }
 
 func (s *fboSet) resize(ctx driver.Device, format driver.TextureFormat, sizes []image.Point) {
-	// Add fbos.
-	for i := len(s.fbos); i < len(sizes); i++ {
-		s.fbos = append(s.fbos, FBO{})
+	_, err := s.tryResize(ctx, format, sizes)
+	if err != nil {
+		panic(err)
 	}
-	// Resize fbos.
+}
+
+func (s *fboSet) tryResize(ctx driver.Device, format driver.TextureFormat, sizes []image.Point) (allocations uint64, err error) {
 	for i, sz := range sizes {
-		f := &s.fbos[i]
 		// Resizing or recreating FBOs can introduce rendering stalls.
-		// Avoid if the space waste is not too high.
-		resize := sz.X > f.size.X || sz.Y > f.size.Y
-		waste := float32(sz.X*sz.Y) / float32(f.size.X*f.size.Y)
-		resize = resize || waste > 1.2
-		if resize {
-			if f.tex != nil {
-				f.tex.Release()
+		if i < len(s.fbos) {
+			if old := s.fbos[i].size; sz.X <= old.X && sz.Y <= old.Y {
+				continue
 			}
-			// Add 5% extra space in each dimension to minimize resizing.
-			sz = sz.Mul(105).Div(100)
-			max := ctx.Caps().MaxTextureSize
-			if sz.Y > max {
-				sz.Y = max
-			}
-			if sz.X > max {
-				sz.X = max
-			}
-			tex, err := ctx.NewTexture(format, sz.X, sz.Y, driver.FilterNearest, driver.FilterNearest,
-				driver.BufferBindingTexture|driver.BufferBindingFramebuffer)
-			if err != nil {
-				panic(err)
-			}
-			f.size = sz
-			f.tex = tex
 		}
+		// Add 5% extra space in each dimension to minimize resizing.
+		sz = sz.Mul(105).Div(100)
+		limit := ctx.Caps().MaxTextureSize
+		sz.X, sz.Y = min(sz.X, limit), min(sz.Y, limit)
+		tex, err := ctx.NewTexture(format, sz.X, sz.Y, s.filter, s.filter,
+			driver.BufferBindingTexture|driver.BufferBindingFramebuffer)
+		if err != nil {
+			return allocations, err
+		}
+		f := FBO{size: sz, tex: tex}
+		if i < len(s.fbos) {
+			s.fbos[i].tex.Release()
+			s.fbos[i] = f
+		} else {
+			s.fbos = append(s.fbos, f)
+		}
+		allocations++
 	}
 	// Delete extra fbos.
 	s.delete(ctx, len(sizes))
+	return allocations, nil
 }
 
 func (s *fboSet) delete(ctx driver.Device, idx int) {

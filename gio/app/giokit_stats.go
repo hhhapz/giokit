@@ -20,23 +20,40 @@ type GPUStats struct {
 	// uploaded (see gpu.Stats); the difference between two readings is
 	// the shapes built in between, the renderer's cache misses.
 	PathBuilds uint64
+	// Layer counters are running totals from gpu.Stats.
+	LayerCaptures, LayerEffects                                  uint64
+	LayerFallbacks, LayerEffectFallbacks, LayerTargetAllocations uint64
 }
 
 type gpuStats struct {
 	render atomic.Int64 // ns
 	paths  atomic.Uint64
+
+	captures, effects, fallbacks, effectFallbacks, targets atomic.Uint64
 }
 
 // GPUStats returns the renderer's figures for the last frame drawn; zero
 // before the first frame. Safe from any goroutine.
 func (w *Window) GPUStats() GPUStats {
-	return GPUStats{Render: time.Duration(w.giokitGPU.render.Load()), PathBuilds: w.giokitGPU.paths.Load()}
+	s := &w.giokitGPU
+	return GPUStats{
+		Render: time.Duration(s.render.Load()), PathBuilds: s.paths.Load(),
+		LayerCaptures: s.captures.Load(), LayerEffects: s.effects.Load(),
+		LayerFallbacks: s.fallbacks.Load(), LayerEffectFallbacks: s.effectFallbacks.Load(),
+		LayerTargetAllocations: s.targets.Load(),
+	}
 }
 
 // recordGPU publishes a frame's figures; the renderer calls it.
 func (w *Window) recordGPU(render time.Duration) {
 	w.giokitGPU.render.Store(int64(render))
 	if w.gpu != nil {
-		w.giokitGPU.paths.Store(gpu.ReadStats(w.gpu).PathBuilds)
+		s := gpu.ReadStats(w.gpu)
+		w.giokitGPU.paths.Store(s.PathBuilds)
+		w.giokitGPU.captures.Store(s.LayerCaptures)
+		w.giokitGPU.effects.Store(s.LayerEffects)
+		w.giokitGPU.fallbacks.Store(s.LayerFallbacks)
+		w.giokitGPU.effectFallbacks.Store(s.LayerEffectFallbacks)
+		w.giokitGPU.targets.Store(s.LayerTargetAllocations)
 	}
 }

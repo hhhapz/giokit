@@ -2,13 +2,11 @@ package kittest
 
 import "github.com/hhhapz/giokit/gio/gpu"
 
-// GPUStats returns the running totals of the harness's GPU: path builds,
-// shader pipeline sets built, and shader paints that fell back to their
-// colour (gpu.Stats).
+// GPUStats returns the running totals of the harness's GPU (gpu.Stats).
 func (h *Harness) GPUStats() gpu.Stats { return h.win.Stats() }
 
-// ShaderErr returns why the harness's GPU last drew a paint.ShaderOp as its
-// Fallback colour, or nil if it never has.
+// ShaderErr returns the latest shader paint or layer effect fallback reason,
+// or nil if there has been none.
 func (h *Harness) ShaderErr() error { return h.win.ShaderErr() }
 
 // ExpectShadersDrawn runs act and fails the test if any shader paint in the

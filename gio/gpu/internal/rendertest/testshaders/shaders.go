@@ -39,6 +39,13 @@ var Shader_last_frag = paint.ShaderSources{
 	},
 }
 
+// Shader_sample_layer_frag is the layer shader compiled from sample.layer.frag.
+var Shader_sample_layer_frag = shader.Sources{
+	Name:     "sample.layer.frag",
+	Inputs:   []shader.InputLocation{{Name: "vUV", Location: 0, Semantic: "TEXCOORD", SemanticIndex: 0, Type: 0x0, Size: 2}, {Name: "vClip", Location: 1, Semantic: "TEXCOORD", SemanticIndex: 1, Type: 0x0, Size: 4}, {Name: "vSourceRect", Location: 2, Semantic: "TEXCOORD", SemanticIndex: 2, Type: 0x0, Size: 4}, {Name: "vSource", Location: 3, Semantic: "TEXCOORD", SemanticIndex: 3, Type: 0x0, Size: 3}, {Name: "vParams", Location: 4, Semantic: "TEXCOORD", SemanticIndex: 4, Type: 0x0, Size: 2}},
+	Textures: []shader.TextureBinding{{Name: "gk_params", Binding: 1}, {Name: "gk_source", Binding: 0}},
+}
+
 // Shader_solid_frag is the paint shader compiled from solid.frag.
 var Shader_solid_frag = paint.ShaderSources{
 	Name: "solid.frag",
@@ -120,6 +127,15 @@ var zlast_frag_cover_glsl100es string
 //go:embed zlast.frag.cover.glsl150
 var zlast_frag_cover_glsl150 string
 
+//go:embed zsample.layer.frag.layer.spirv
+var zsample_layer_frag_layer_spirv string
+
+//go:embed zsample.layer.frag.layer.glsl100es
+var zsample_layer_frag_layer_glsl100es string
+
+//go:embed zsample.layer.frag.layer.glsl150
+var zsample_layer_frag_layer_glsl150 string
+
 //go:embed zsolid.frag.blit.spirv
 var zsolid_frag_blit_spirv string
 
@@ -187,6 +203,9 @@ func init() {
 	Shader_last_frag.Cover.SPIRV = zlast_frag_cover_spirv
 	Shader_last_frag.Cover.GLSL100ES = zlast_frag_cover_glsl100es
 	Shader_last_frag.Cover.GLSL150 = zlast_frag_cover_glsl150
+	Shader_sample_layer_frag.SPIRV = zsample_layer_frag_layer_spirv
+	Shader_sample_layer_frag.GLSL100ES = zsample_layer_frag_layer_glsl100es
+	Shader_sample_layer_frag.GLSL150 = zsample_layer_frag_layer_glsl150
 	Shader_solid_frag.Blit.SPIRV = zsolid_frag_blit_spirv
 	Shader_solid_frag.Blit.GLSL100ES = zsolid_frag_blit_glsl100es
 	Shader_solid_frag.Blit.GLSL150 = zsolid_frag_blit_glsl150

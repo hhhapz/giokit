@@ -8,6 +8,7 @@ useful except for integrating with external window implementations.
 package gpu
 
 import (
+	"cmp"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -28,6 +29,7 @@ import (
 	"github.com/hhhapz/giokit/gio/internal/stroke"
 	"github.com/hhhapz/giokit/gio/layout"
 	"github.com/hhhapz/giokit/gio/op"
+	"github.com/hhhapz/giokit/gio/op/paint"
 	"github.com/hhhapz/giokit/gio/shader"
 	"github.com/hhhapz/giokit/gio/shader/gio"
 
@@ -67,41 +69,55 @@ type renderer struct {
 	intersections packer
 	layers        packer
 	layerFBOs     fboSet
+	affine        layerRenderer
 	blank         driver.Texture // 1x1 transparent, for streams with nothing drawable (giokit patch)
 	shaders       shaderRenderer // paint.ShaderOp pipelines and parameters (giokit patch)
 }
 
 type drawOps struct {
-	reader       ops.Reader
-	states       []f32.Affine2D
-	transStack   []f32.Affine2D
-	layers       []opacityLayer
-	opacityStack []int
-	vertCache    []byte
-	viewport     image.Point
-	clear        bool
-	clearColor   f32color.RGBA
-	imageOps     []imageOp
-	pathOps      []*pathOp
-	pathOpCache  []pathOp
-	pathBuilds   uint64    // giokit: shapes flattened and uploaded, for ReadStats
-	shaders      shaderOps // giokit: paint.ShaderOp parameters
-	qs           quadSplitter
-	pathCache    *opCache
+	reader     ops.Reader
+	states     []f32.Affine2D
+	transStack []f32.Affine2D
+
+	layers                               []paintLayer
+	activeLayers                         []int
+	layerScopes                          []layerScope
+	layerQuads                           []layerQuad
+	layerOrder                           []int
+	layerSources                         map[paint.LayerSource]int
+	layerTargetErr                       error
+	layerEffectErr                       error
+	layerFallbacks, layerEffectFallbacks uint64
+	hasAffineLayers                      bool
+
+	vertCache       []byte
+	viewport        image.Point
+	clear           bool
+	clearColor      f32color.RGBA
+	imageOps        []imageOp
+	pathOps         []*pathOp
+	pathOpCache     []pathOp
+	pathBuilds      uint64 // giokit: shapes flattened and uploaded, for ReadStats
+	pathVertexBytes uint64
+	shaders         shaderOps // giokit: paint.ShaderOp parameters
+	qs              quadSplitter
+	pathCache       *opCache
 }
 
-type opacityLayer struct {
+type paintLayer struct {
 	opacity float32
 	parent  int
-	// depth of the opacity stack. Layers of equal depth are
-	// independent and may be packed into one atlas.
-	depth int
+	// A pass is later than every layer this one samples, including children.
+	// Layers in the same pass may share an atlas.
+	pass int
 	// opStart and opEnd denote the range of drawOps.imageOps
 	// that belong to the layer.
 	opStart, opEnd int
 	// clip of the layer operations.
-	clip  image.Rectangle
-	place placement
+	clip, content image.Rectangle // allocated pixels, and the painted area
+	place         placement
+	transformed   bool
+	capture       bool
 }
 
 type drawState struct {
@@ -153,6 +169,8 @@ type imageOp struct {
 	// layerOps is the number of operations this
 	// operation replaces.
 	layerOps int
+	// layerQuad is the one-based index of an affine composite, or zero.
+	layerQuad int
 }
 
 func decodeStrokeOp(data []byte) float32 {
@@ -399,14 +417,14 @@ func (g *gpu) Release() {
 
 func (g *gpu) Frame(frameOps *op.Ops, target RenderTarget, viewport image.Point) error {
 	g.collect(viewport, frameOps)
-	return g.frame(target)
+	return g.frame(target, frameOps)
 }
 
 func (g *gpu) collect(viewport image.Point, frameOps *op.Ops) {
 	g.renderer.blitter.viewport = viewport
 	g.renderer.pather.viewport = viewport
 	g.drawOps.reset(viewport)
-	g.drawOps.collect(frameOps, viewport)
+	g.drawOps.collect(g.renderer, frameOps, viewport)
 	if false && g.timers == nil && g.ctx.Caps().Features.Has(driver.FeatureTimers) {
 		g.frameStart = time.Now()
 		g.timers = newTimers(g.ctx)
@@ -416,16 +434,35 @@ func (g *gpu) collect(viewport image.Point, frameOps *op.Ops) {
 	}
 }
 
-func (g *gpu) frame(target RenderTarget) error {
+func (g *gpu) frame(target RenderTarget, frameOps *op.Ops) error {
 	viewport := g.renderer.blitter.viewport
 	defFBO := g.ctx.BeginFrame(target, g.drawOps.clear, viewport)
 	defer g.ctx.EndFrame()
-	g.drawOps.buildPaths(g.ctx)
+	if err := g.renderer.prepareLayers(&g.drawOps); err != nil {
+		if !g.drawOps.hasAffineLayers || errors.Is(err, driver.ErrDeviceLost) {
+			return err
+		}
+		// No layer has been drawn yet. Recollect the frame with direct
+		// drawing so a failed target allocation leaves the content visible.
+		g.drawOps.reset(viewport)
+		g.drawOps.layerTargetErr = err
+		g.drawOps.collect(g.renderer, frameOps, viewport)
+		if err := g.renderer.prepareLayers(&g.drawOps); err != nil {
+			return err
+		}
+	}
+	g.renderer.affine.fallbacks += g.drawOps.layerFallbacks
+	g.renderer.affine.effectFallbacks += g.drawOps.layerEffectFallbacks
+	if g.drawOps.layerEffectErr != nil {
+		g.renderer.shaders.err = g.drawOps.layerEffectErr
+	}
 	for _, img := range g.drawOps.imageOps {
 		expandPathOp(img.path, img.clip)
 	}
 	g.stencilTimer.begin()
 	g.renderer.packStencils(&g.drawOps.pathOps)
+	// Clips used only for input have no paint bounds and need no GPU buffer.
+	g.drawOps.buildPaths(g.ctx)
 	g.renderer.stencilClips(g.drawOps.pathCache, g.drawOps.pathOps)
 	g.renderer.packIntersections(g.drawOps.imageOps)
 	g.renderer.prepareIntersections(g.drawOps.imageOps)
@@ -435,8 +472,7 @@ func (g *gpu) frame(target RenderTarget) error {
 	g.renderer.uploadImages(g.cache, g.drawOps.imageOps)
 	g.renderer.prepareShaders(&g.drawOps) // giokit: paint.ShaderOp
 	g.renderer.prepareDrawOps(g.drawOps.imageOps)
-	g.drawOps.layers = g.renderer.packLayers(g.drawOps.layers)
-	g.renderer.drawLayers(g.drawOps.layers, g.drawOps.imageOps)
+	g.renderer.drawLayers(&g.drawOps)
 	d := driver.LoadDesc{
 		ClearColor: g.drawOps.clearColor,
 	}
@@ -446,7 +482,7 @@ func (g *gpu) frame(target RenderTarget) error {
 	}
 	g.ctx.BeginRenderPass(defFBO, d)
 	g.ctx.Viewport(0, 0, viewport.X, viewport.Y)
-	g.renderer.drawOps(false, image.Point{}, g.renderer.blitter.viewport, g.drawOps.imageOps)
+	g.renderer.drawOps(&g.drawOps, false, image.Point{}, g.renderer.blitter.viewport, g.drawOps.imageOps)
 	g.coverTimer.end()
 	g.ctx.EndRenderPass()
 	g.cleanupTimer.begin()
@@ -679,6 +715,7 @@ func newRenderer(ctx driver.Device) *renderer {
 	r.packer.maxDims = d
 	r.intersections.maxDims = d
 	r.layers.maxDims = d
+	r.layerFBOs.filter = driver.FilterLinear
 	return r
 }
 
@@ -686,6 +723,7 @@ func (r *renderer) release() {
 	if r.blank != nil {
 		r.blank.Release()
 	}
+	r.affine.release()
 	r.shaders.release() // giokit
 	r.pather.release()
 	r.blitter.release()
@@ -981,46 +1019,47 @@ func (r *renderer) packStencils(pops *[]*pathOp) {
 	*pops = ops
 }
 
-func (r *renderer) packLayers(layers []opacityLayer) []opacityLayer {
-	// Make every layer bounds contain nested layers; cull empty layers.
-	for i, l := range slices.Backward(layers) {
-
-		if l.parent != -1 {
-			b := layers[l.parent].clip
-			layers[l.parent].clip = b.Union(l.clip)
-		}
-		if l.clip.Empty() {
-			layers = slices.Delete(layers, i, i+1)
+func (r *renderer) prepareLayers(d *drawOps) error {
+	layers := d.layers
+	for i := range layers {
+		if !layers[i].clip.Empty() {
+			d.layerOrder = append(d.layerOrder, i)
 		}
 	}
-	// Pack layers.
+	slices.SortFunc(d.layerOrder, func(i, j int) int {
+		return cmp.Or(cmp.Compare(layers[i].pass, layers[j].pass), cmp.Compare(j, i))
+	})
 	r.layers.clear()
-	depth := 0
-	for i := range layers {
+	pass := -1
+	for _, i := range d.layerOrder {
 		l := &layers[i]
-		// Only layers of the same depth may be packed together.
-		if l.depth != depth {
+		if l.pass != pass {
+			// The earlier targets may now be sampled. Never attach them again
+			// in this frame, even if the next rectangle fits in their atlas.
 			r.layers.newPage()
+			pass = l.pass
 		}
 		place, ok := r.layers.add(l.clip.Size())
 		if !ok {
-			// The layer area is at most the entire screen. Hopefully no
-			// screen is larger than GL_MAX_TEXTURE_SIZE.
-			panic(fmt.Errorf("layer size %v is larger than maximum texture size %v", l.clip.Size(), r.layers.maxDims))
+			return fmt.Errorf("gpu: layer size %v exceeds maximum texture size %v", l.clip.Size(), r.layers.maxDims)
 		}
 		l.place = place
 	}
-	return layers
+	if len(r.layers.sizes) == 0 {
+		return nil
+	}
+	n, err := r.layerFBOs.tryResize(r.ctx, driver.TextureFormatSRGBA, r.layers.sizes)
+	r.affine.targets += n
+	if err != nil {
+		return fmt.Errorf("gpu: layer target allocation: %w", err)
+	}
+	return nil
 }
 
-func (r *renderer) drawLayers(layers []opacityLayer, ops []imageOp) {
-	if len(r.layers.sizes) == 0 {
-		return
-	}
+func (r *renderer) drawLayers(d *drawOps) {
 	fbo := -1
-	r.layerFBOs.resize(r.ctx, driver.TextureFormatSRGBA, r.layers.sizes)
-	for _, l := range slices.Backward(layers) {
-
+	for _, i := range d.layerOrder {
+		l := &d.layers[i]
 		if fbo != l.place.Idx {
 			if fbo != -1 {
 				r.ctx.EndRenderPass()
@@ -1030,26 +1069,30 @@ func (r *renderer) drawLayers(layers []opacityLayer, ops []imageOp) {
 			f := r.layerFBOs.fbos[fbo]
 			r.ctx.BeginRenderPass(f.tex, driver.LoadDesc{Action: driver.LoadActionClear})
 		}
-		v := image.Rectangle{
-			Min: l.place.Pos,
-			Max: l.place.Pos.Add(l.clip.Size()),
-		}
+		v := image.Rectangle{Min: l.place.Pos, Max: l.place.Pos.Add(l.clip.Size())}
 		r.ctx.Viewport(v.Min.X, v.Min.Y, v.Dx(), v.Dy())
-		f := r.layerFBOs.fbos[fbo]
-		r.drawOps(true, l.clip.Min.Mul(-1), l.clip.Size(), ops[l.opStart:l.opEnd])
-		sr := f32.FRect(v)
-		uvScale, uvOffset := texSpaceTransform(sr, f.size)
-		uvTrans := f32.AffineId().Scale(f32.Point{}, uvScale).Offset(uvOffset)
-		// Replace layer ops with one textured op.
-		ops[l.opStart] = imageOp{
-			clip: l.clip,
-			material: material{
-				material: materialTexture,
-				tex:      f.tex,
-				uvTrans:  uvTrans,
-				opacity:  l.opacity,
-			},
-			layerOps: l.opEnd - l.opStart - 1,
+		start := l.opStart
+		if l.transformed {
+			start++ // the first op is reserved for the composite
+			r.affine.repaints++
+			if l.capture {
+				r.affine.captures++
+			}
+		}
+		r.drawOps(d, true, l.clip.Min.Mul(-1), l.clip.Size(), d.imageOps[start:l.opEnd])
+		if !l.transformed {
+			f := r.layerFBOs.fbos[fbo]
+			scale, offset := texSpaceTransform(f32.FRect(v), f.size)
+			d.imageOps[l.opStart] = imageOp{
+				clip: l.clip,
+				material: material{
+					material: materialTexture,
+					tex:      f.tex,
+					uvTrans:  f32.AffineId().Scale(f32.Point{}, scale).Offset(offset),
+					opacity:  l.opacity,
+				},
+				layerOps: l.opEnd - l.opStart - 1,
+			}
 		}
 	}
 	if fbo != -1 {
@@ -1066,11 +1109,17 @@ func (d *drawOps) reset(viewport image.Point) {
 	d.vertCache = d.vertCache[:0]
 	d.transStack = d.transStack[:0]
 	d.layers = d.layers[:0]
-	d.opacityStack = d.opacityStack[:0]
+	d.activeLayers = d.activeLayers[:0]
+	d.layerScopes = d.layerScopes[:0]
+	d.layerQuads = d.layerQuads[:0]
+	d.layerOrder = d.layerOrder[:0]
+	d.layerFallbacks, d.layerEffectFallbacks = 0, 0
+	d.layerTargetErr, d.layerEffectErr, d.hasAffineLayers = nil, nil, false
+	clear(d.layerSources)
 	d.shaders.reset() // giokit
 }
 
-func (d *drawOps) collect(root *op.Ops, viewport image.Point) {
+func (d *drawOps) collect(renderer *renderer, root *op.Ops, viewport image.Point) {
 	viewf := f32.Rectangle{
 		Max: f32.Point{X: float32(viewport.X), Y: float32(viewport.Y)},
 	}
@@ -1079,7 +1128,7 @@ func (d *drawOps) collect(root *op.Ops, viewport image.Point) {
 		ops = &root.Internal
 	}
 	d.reader.Reset(ops)
-	d.collectOps(&d.reader, viewf)
+	d.collectOps(renderer, &d.reader, viewf)
 }
 
 func (d *drawOps) buildPaths(ctx driver.Device) {
@@ -1087,6 +1136,7 @@ func (d *drawOps) buildPaths(ctx driver.Device) {
 		if v, exists := d.pathCache.get(p.pathKey); !exists || v.data.data == nil {
 			data := buildPath(ctx, p.pathVerts)
 			d.pathBuilds++ // giokit: counted for ReadStats
+			d.pathVertexBytes += uint64(len(p.pathVerts))
 			d.pathCache.put(p.pathKey, opCacheValue{
 				data:   data,
 				bounds: p.bounds,
@@ -1142,7 +1192,7 @@ func (k opKey) SetTransform(t f32.Affine2D) opKey {
 	return k
 }
 
-func (d *drawOps) collectOps(r *ops.Reader, viewport f32.Rectangle) {
+func (d *drawOps) collectOps(renderer *renderer, r *ops.Reader, viewport f32.Rectangle) {
 	var quads quadsOp
 	state := drawState{
 		t: f32.AffineId(),
@@ -1168,26 +1218,30 @@ loop:
 			state.t = d.transStack[n-1]
 			d.transStack = d.transStack[:n-1]
 
+		case ops.TypePushTransformLayer, ops.TypePushShaderLayer:
+			scope, sourceView := renderer.beginTransformLayer(d, &state, viewport, encOp, r)
+			d.layerScopes = append(d.layerScopes, scope)
+			viewport = sourceView
+		case ops.TypePopTransformLayer:
+			n := len(d.layerScopes) - 1
+			scope := d.layerScopes[n]
+			d.layerScopes = d.layerScopes[:n]
+			d.endTransformLayer(&state, scope)
+			viewport = scope.viewport
+		case ops.TypeLayer:
+			d.addLayerQuad(state, viewport, encOp, r)
 		case ops.TypePushOpacity:
 			opacity := ops.DecodeOpacity(encOp.Data)
-			parent := -1
-			depth := len(d.opacityStack)
-			if depth > 0 {
-				parent = d.opacityStack[depth-1]
-			}
+			parent := d.activeLayer()
 			lidx := len(d.layers)
-			d.layers = append(d.layers, opacityLayer{
+			d.layers = append(d.layers, paintLayer{
 				opacity: opacity,
 				parent:  parent,
-				depth:   depth,
 				opStart: len(d.imageOps),
 			})
-			d.opacityStack = append(d.opacityStack, lidx)
+			d.activeLayers = append(d.activeLayers, lidx)
 		case ops.TypePopOpacity:
-			n := len(d.opacityStack)
-			idx := d.opacityStack[n-1]
-			d.layers[idx].opEnd = len(d.imageOps)
-			d.opacityStack = d.opacityStack[:n-1]
+			d.endPaintLayer(d.activeLayer())
 
 		case ops.TypeStroke:
 			quads.key.strokeWidth = decodeStrokeOp(encOp.Data)
@@ -1211,9 +1265,8 @@ loop:
 				// cache key such that it will be equal only if the transform is the
 				// same also. Use cached data if we have it.
 				quads.key = quads.key.SetTransform(trans)
-				if v, ok := d.pathCache.get(quads.key); ok {
-					// Since the GPU data exists in the cache aux will not be used.
-					// Why is this not used for the offset shapes?
+				if v, ok := d.pathCache.get(quads.key); ok && v.data.data != nil {
+					// The GPU buffer is cached, so the raw outline is not used.
 					bounds = v.bounds
 				} else {
 					var pathData []byte
@@ -1248,7 +1301,7 @@ loop:
 		case ops.TypeImage:
 			state.matType = materialTexture
 			state.image = decodeImageOp(encOp.Data, encOp.Refs)
-		case ops.TypeShader: // giokit: paint.ShaderOp
+		case ops.TypeShader, ops.TypeSharedShader: // giokit: paint.ShaderOp
 			state.matType = materialShader
 			state.shader = d.decodeShaderOp(r, encOp.Data, encOp.Refs)
 		case ops.TypePaint:
@@ -1293,10 +1346,13 @@ loop:
 			}
 
 			rect := state.cpath == nil || state.cpath.rect
-			if bounds.Min == (image.Point{}) && bounds.Max == d.viewport && rect && mat.opaque && (mat.material == materialColor) && len(d.opacityStack) == 0 {
+			if bounds.Min == (image.Point{}) && bounds.Max == d.viewport && rect && mat.opaque && (mat.material == materialColor) && len(d.activeLayers) == 0 && len(d.layerSources) == 0 {
 				// The image is a uniform opaque color and takes up the whole screen.
 				// Scrap images up to and including this image and set clear color.
 				d.imageOps = d.imageOps[:0]
+				d.layers = d.layers[:0]
+				d.layerQuads = d.layerQuads[:0]
+				d.hasAffineLayers = false
 				d.clearColor = mat.color.Opaque()
 				d.clear = true
 				continue
@@ -1306,17 +1362,7 @@ loop:
 				clip:     bounds,
 				material: mat,
 			}
-			if n := len(d.opacityStack); n > 0 {
-				idx := d.opacityStack[n-1]
-				lb := d.layers[idx].clip
-				if lb.Empty() {
-					d.layers[idx].clip = img.clip
-				} else {
-					d.layers[idx].clip = lb.Union(img.clip)
-				}
-			}
-
-			d.imageOps = append(d.imageOps, img)
+			d.addImageOp(img)
 			if clipData != nil {
 				// we added a clip path that should not remain
 				state.cpath = state.cpath.parent
@@ -1417,11 +1463,22 @@ func (r *renderer) prepareDrawOps(ops []imageOp) {
 	}
 }
 
-func (r *renderer) drawOps(isFBO bool, opOff, viewport image.Point, ops []imageOp) {
+func (r *renderer) drawOps(d *drawOps, isFBO bool, opOff, viewport image.Point, ops []imageOp) {
 	var coverTex driver.Texture
 	for i := 0; i < len(ops); i++ {
 		img := ops[i]
 		i += img.layerOps
+		if img.clip.Empty() {
+			continue
+		}
+		if img.layerQuad != 0 {
+			q := &d.layerQuads[img.layerQuad-1]
+			r.drawLayerQuad(d, q, isFBO, opOff, viewport)
+			if q.pipes != nil {
+				coverTex = nil // layer effects bind parameters on unit 1
+			}
+			continue
+		}
 		m := img.material
 		switch m.material {
 		case materialTexture:

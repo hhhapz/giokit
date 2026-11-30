@@ -20,7 +20,7 @@ import (
 )
 
 var (
-	paintMode   = flag.Bool("paint", false, "compile *.frag as paint.ShaderOp fragment bodies (giokit)")
+	paintMode   = flag.Bool("paint", false, "compile paint *.frag and layer *.layer.frag fragment bodies (giokit)")
 	targetsFlag = flag.String("targets", "all", "comma-separated targets: spirv,glsl (always built), hlsl, msl, or all; hlsl needs fxc under wine, msl needs xcrun")
 	outFile     = flag.String("o", "shaders.go", "output Go file; generated shader files are written next to it")
 )
@@ -63,6 +63,14 @@ precision highp float;
 precision highp sampler2D;
 
 layout(location = 0) in highp vec2 vUV;
+{{- if .Layer}}
+layout(location = 1) in highp vec4 vClip;
+layout(location = 2) in highp vec4 vSourceRect;
+layout(location = 3) in highp vec3 vSource;
+layout(location = 4) in highp vec2 vParams;
+layout(binding = 0) uniform highp sampler2D gk_source;
+layout(binding = 1) uniform highp sampler2D gk_params;
+{{- else}}
 {{- if .Cover}}
 layout(location = 1) in highp vec2 vCoverUV;
 layout(binding = 1) uniform sampler2D cover;
@@ -71,6 +79,7 @@ layout(location = 2) in highp vec3 vParams;
 layout(location = 3) in highp float vOpacity;
 
 layout(binding = 0) uniform highp sampler2D gk_params;
+{{- end}}
 
 layout(location = 0) out vec4 fragColor;
 
@@ -88,24 +97,46 @@ vec4 gk_param(int i) { return gk_texel(float(i) + 1.0); }
 // gk_origin and gk_size are the painted rectangle in framebuffer pixels.
 vec2 gk_origin() { return gk_texel(0.0).xy; }
 vec2 gk_size() { return gk_texel(0.0).zw; }
+{{- if .Layer}}
+
+vec2 gk_source_size() { return vSource.xy; }
+
+vec4 gk_sample_source(vec2 uv) {
+	// Keep both taps of a linear-filtered read inside the source's allocation.
+	// Clamp between the two transparent guard texels on each side.
+	vec2 edge = vec2(vSource.z - 1.0) / vSource.xy;
+	vec2 p = clamp(uv, -edge, vec2(1.0) + edge);
+	return texture(gk_source, p * vSourceRect.xy + vSourceRect.zw);
+}
+{{- end}}
 
 #line 1
 {{.Body}}
 
 void main() {
+{{- if .Layer}}
+	if (any(lessThan(vClip, vec4(0.0)))) {
+		discard;
+	}
+	fragColor = shade(vUV);
+{{- else}}
 	vec4 c = shade(vUV);
 {{- if .Cover}}
 	c *= min(abs(texture(cover, vCoverUV).r), 1.0);
 {{- end}}
 	fragColor = c*vOpacity;
+{{- end}}
 }
 `))
 
 type paintShader struct {
-	Path  string
-	Name  string // file base name, e.g. caustics.frag
-	Blit  shaderSources
-	Cover shaderSources
+	Name     string // file base name, e.g. caustics.frag
+	Variants []paintVariant
+}
+
+type paintVariant struct {
+	field string
+	src   shaderSources
 }
 
 func (conv *Converter) runPaint(out io.Writer) error {
@@ -132,7 +163,7 @@ func (conv *Converter) runPaint(out io.Writer) error {
 
 	dir := outDir()
 	var decls, embeds, inits bytes.Buffer
-	usesRuntime := false
+	var usesRuntime, usesPaint bool
 	var skipped []string
 	realOut := out
 	out = &decls
@@ -141,13 +172,21 @@ func (conv *Converter) runPaint(out io.Writer) error {
 		if err := removeStale(dir, r.Name); err != nil {
 			return err
 		}
-		fmt.Fprintf(out, "// %s is the paint shader compiled from %s.\n", ident, r.Name)
-		fmt.Fprintf(out, "var %s = paint.ShaderSources{\n\tName: %q,\n", ident, r.Name)
-		for _, v := range []struct {
-			field string
-			src   shaderSources
-		}{{"Blit", r.Blit}, {"Cover", r.Cover}} {
-			fmt.Fprintf(out, "\t%s: shader.Sources{\n", v.field)
+		layer := len(r.Variants) == 1
+		if layer {
+			fmt.Fprintf(out, "// %s is the layer shader compiled from %s.\n", ident, r.Name)
+			fmt.Fprintf(out, "var %s = shader.Sources{\n", ident)
+		} else {
+			usesPaint = true
+			fmt.Fprintf(out, "// %s is the paint shader compiled from %s.\n", ident, r.Name)
+			fmt.Fprintf(out, "var %s = paint.ShaderSources{\n\tName: %q,\n", ident, r.Name)
+		}
+		for _, v := range r.Variants {
+			access := ident
+			if !layer {
+				access += "." + v.field
+				fmt.Fprintf(out, "\t%s: shader.Sources{\n", v.field)
+			}
 			fmt.Fprintf(out, "Name: %#v,\n", v.src.Name)
 			if inp := v.src.Reflect.Inputs; len(inp) > 0 {
 				fmt.Fprintf(out, "Inputs: %#v,\n", inp)
@@ -158,7 +197,9 @@ func (conv *Converter) runPaint(out io.Writer) error {
 			if tex := v.src.Reflect.Textures; len(tex) > 0 {
 				fmt.Fprintf(out, "Textures: %#v,\n", tex)
 			}
-			fmt.Fprintf(out, "\t},\n")
+			if !layer {
+				fmt.Fprintf(out, "\t},\n")
+			}
 			variant := strings.ToLower(v.field)
 			files := []struct {
 				data       []byte
@@ -187,7 +228,7 @@ func (conv *Converter) runPaint(out io.Writer) error {
 				}
 				vname := strings.ReplaceAll(base, ".", "_")
 				fmt.Fprintf(&embeds, "//go:embed %s\nvar %s string\n\n", base, vname)
-				assign := fmt.Sprintf("%s.%s.%s = %s\n", ident, v.field, f.field, vname)
+				assign := fmt.Sprintf("%s.%s = %s\n", access, f.field, vname)
 				if f.cond != "" {
 					usesRuntime = true
 					assign = fmt.Sprintf("if %s {\n%s}\n", f.cond, assign)
@@ -203,7 +244,11 @@ func (conv *Converter) runPaint(out io.Writer) error {
 	if usesRuntime {
 		fmt.Fprintf(out, "\t\"runtime\"\n")
 	}
-	fmt.Fprintf(out, "\t_ \"embed\"\n\n\t\"github.com/hhhapz/giokit/gio/op/paint\"\n\t\"github.com/hhhapz/giokit/gio/shader\"\n)\n\n")
+	fmt.Fprintf(out, "\t_ \"embed\"\n\n")
+	if usesPaint {
+		fmt.Fprintf(out, "\t\"github.com/hhhapz/giokit/gio/op/paint\"\n")
+	}
+	fmt.Fprintf(out, "\t\"github.com/hhhapz/giokit/gio/shader\"\n)\n\n")
 	out.Write(decls.Bytes())
 	out.Write(embeds.Bytes())
 	fmt.Fprintf(out, "func init() {\n")
@@ -218,7 +263,7 @@ func (conv *Converter) runPaint(out io.Writer) error {
 // removeStale deletes the generated files of shader name, so a target that
 // is no longer built does not leave an old, mismatched binary behind.
 func removeStale(dir, name string) error {
-	for _, variant := range []string{"blit", "cover"} {
+	for _, variant := range []string{"blit", "cover", "layer"} {
 		for _, ext := range []string{"spirv", "glsl100es", "glsl150", "dxbc", "metallibmacos", "metallibios", "metallibiossimulator"} {
 			p := filepath.Join(dir, fmt.Sprintf("z%s.%s.%s", name, variant, ext))
 			if err := os.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -234,24 +279,27 @@ func (conv *Converter) paintShader(path string) (paintShader, error) {
 	if err != nil {
 		return paintShader{}, err
 	}
-	r := paintShader{Path: path, Name: filepath.Base(path)}
-	for _, v := range []struct {
-		name  string
-		cover bool
-		dst   *shaderSources
-	}{{"blit", false, &r.Blit}, {"cover", true, &r.Cover}} {
+	r := paintShader{Name: filepath.Base(path)}
+	layer := strings.HasSuffix(r.Name, ".layer.frag")
+	variants := []string{"Blit", "Cover"}
+	if layer {
+		variants = []string{"Layer"}
+	}
+	for _, field := range variants {
 		var src bytes.Buffer
 		if err := paintTemplate.Execute(&src, struct {
 			Cover bool
+			Layer bool
 			Body  string
-		}{v.cover, string(body)}); err != nil {
+		}{field == "Cover", layer, string(body)}); err != nil {
 			return r, err
 		}
-		s, err := conv.paintVariant(path, v.name, src.Bytes())
+		name := strings.ToLower(field)
+		s, err := conv.paintVariant(path, name, src.Bytes())
 		if err != nil {
-			return r, fmt.Errorf("--- %s (%s) ---\n%w", path, v.name, err)
+			return r, fmt.Errorf("--- %s (%s) ---\n%w", path, name, err)
 		}
-		*v.dst = s
+		r.Variants = append(r.Variants, paintVariant{field, s})
 	}
 	return r, nil
 }

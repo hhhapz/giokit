@@ -11,8 +11,8 @@ func (w *Window) Stats() gpu.Stats {
 	return gpu.ReadStats(w.gpu)
 }
 
-// ShaderErr returns why the window last drew a shader paint as its fallback
-// colour, or nil if it never has (giokit).
+// ShaderErr returns the reason for the latest shader paint or layer effect
+// fallback, or nil if there has been none (giokit).
 func (w *Window) ShaderErr() error {
 	if w.gpu == nil {
 		return nil

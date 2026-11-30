@@ -68,6 +68,13 @@ type ShaderOp struct {
 	Shader   *Shader
 	Params   []float32
 	Fallback color.NRGBA
+
+	// SharedParams supplies a live parameter block for this brush. When set,
+	// Params overrides the range starting at ParamOffset. The block can be
+	// updated between frame submissions and must contain the override range
+	// on every replay. Keep it valid until all these ops have been used.
+	SharedParams *[]float32
+	ParamOffset  int
 }
 
 // Add the brush to o.
@@ -80,15 +87,30 @@ func (s ShaderOp) Add(o *op.Ops) {
 	if n > MaxShaderParams {
 		panic("paint: ShaderOp with more than MaxShaderParams parameters")
 	}
-	data := ops.Write1(&o.Internal, ops.TypeShaderLen, s.Shader)
-	data[0] = byte(ops.TypeShader)
-	data[1], data[2], data[3], data[4] = s.Fallback.R, s.Fallback.G, s.Fallback.B, s.Fallback.A
 	bo := binary.LittleEndian
+	var data []byte
+	if s.SharedParams == nil {
+		data = ops.Write1(&o.Internal, ops.TypeShaderLen, s.Shader)
+		data[0] = byte(ops.TypeShader)
+	} else {
+		if len(*s.SharedParams) > MaxShaderParams || s.ParamOffset < 0 || s.ParamOffset > len(*s.SharedParams)-n {
+			panic("paint: SharedParams override out of bounds")
+		}
+		data = ops.Write2(&o.Internal, ops.TypeSharedShaderLen, s.Shader, s.SharedParams)
+		data[0] = byte(ops.TypeSharedShader)
+		bo.PutUint32(data[ops.TypeShaderLen:], uint32(s.ParamOffset))
+	}
+	data[1], data[2], data[3], data[4] = s.Fallback.R, s.Fallback.G, s.Fallback.B, s.Fallback.A
 	bo.PutUint32(data[5:], uint32(n))
-	for p := s.Params; len(p) > 0; {
+	writeShaderParams(&o.Internal, s.Params)
+}
+
+func writeShaderParams(o *ops.Ops, params []float32) {
+	bo := binary.LittleEndian
+	for p := params; len(p) > 0; {
 		chunk := p[:min(len(p), ops.ShaderDataChunkFloats)]
 		p = p[len(chunk):]
-		d := ops.Write(&o.Internal, ops.TypeShaderDataLen)
+		d := ops.Write(o, ops.TypeShaderDataLen)
 		d[0] = byte(ops.TypeShaderData)
 		for i, v := range chunk {
 			bo.PutUint32(d[1+4*i:], math.Float32bits(v))

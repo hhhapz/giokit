@@ -1,0 +1,57 @@
+#version 150
+
+struct m3x2
+{
+    vec3 r0;
+    vec3 r1;
+};
+
+struct Block
+{
+    vec4 x;
+    vec4 y;
+    vec4 sourceRect;
+    vec4 clipRect;
+    vec4 sourceInfo;
+    vec4 params;
+};
+
+uniform Block _block;
+
+in vec2 pos;
+out vec2 vUV;
+in vec2 uv;
+out vec4 vClip;
+out vec4 vSourceRect;
+out vec3 vSource;
+out vec2 vParams;
+
+vec3 transform3x2(m3x2 t, vec3 v)
+{
+    return vec3(dot(t.r0, v), dot(t.r1, v), dot(vec3(0.0, 0.0, 1.0), v));
+}
+
+void main()
+{
+    vec3 q = vec3(pos, 1.0);
+    vec2 p = vec2(dot(_block.x.xyz, q), dot(_block.y.xyz, q));
+    m3x2 _69;
+    if (_block.x.w != 0.0)
+    {
+        _69 = m3x2(vec3(1.0, 0.0, 0.0), vec3(0.0, 1.0, 0.0));
+    }
+    else
+    {
+        _69 = m3x2(vec3(1.0, 0.0, 0.0), vec3(0.0, -1.0, 0.0));
+    }
+    m3x2 t = _69;
+    m3x2 param = t;
+    vec3 param_1 = vec3(p, 0.0);
+    gl_Position = vec4(transform3x2(param, param_1), 1.0);
+    vUV = uv;
+    vClip = vec4(p - _block.clipRect.xy, _block.clipRect.zw - p);
+    vSourceRect = _block.sourceRect;
+    vSource = _block.sourceInfo.xyz;
+    vParams = _block.params.xy;
+}
+

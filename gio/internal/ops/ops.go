@@ -80,6 +80,11 @@ const (
 	// giokit: paint.ShaderOp and its parameter chunks.
 	TypeShader
 	TypeShaderData
+	TypePushTransformLayer
+	TypePopTransformLayer
+	TypePushShaderLayer
+	TypeLayer
+	TypeSharedShader
 )
 
 type StackID struct {
@@ -158,6 +163,14 @@ const (
 	TypeActionInputLen      = 1 + 1
 	TypeShaderLen           = 1 + 4 + 4                   // giokit: fallback NRGBA, parameter count
 	TypeShaderDataLen       = 1 + 4*ShaderDataChunkFloats // giokit
+	TypeSharedShaderLen     = TypeShaderLen + 4           // giokit: override offset
+)
+
+const (
+	TypePushTransformLayerLen = 1 + 4*4 + 6*4
+	TypePopTransformLayerLen  = 1
+	TypePushShaderLayerLen    = TypePushTransformLayerLen + 4 + 1 + 4 // padding, capture-only, parameter count
+	TypeLayerLen              = TypePushTransformLayerLen + 4         // parameter count
 )
 
 func (op *ClipOp) Decode(data []byte) {
@@ -433,6 +446,12 @@ var opProps = [0x100]opProp{
 	TypeActionInput:      {Size: TypeActionInputLen, NumRefs: 0},
 	TypeShader:           {Size: TypeShaderLen, NumRefs: 1},     // giokit
 	TypeShaderData:       {Size: TypeShaderDataLen, NumRefs: 0}, // giokit
+	TypeSharedShader:     {Size: TypeSharedShaderLen, NumRefs: 2},
+
+	TypePushTransformLayer: {Size: TypePushTransformLayerLen},
+	TypePopTransformLayer:  {Size: TypePopTransformLayerLen},
+	TypePushShaderLayer:    {Size: TypePushShaderLayerLen, NumRefs: 2},
+	TypeLayer:              {Size: TypeLayerLen, NumRefs: 2},
 }
 
 func (t OpType) props() (size, numRefs uint32) {
@@ -460,6 +479,16 @@ func (t OpType) String() string {
 		return "Transform"
 	case TypePopTransform:
 		return "PopTransform"
+	case TypePushTransformLayer:
+		return "PushTransformLayer"
+	case TypePopTransformLayer:
+		return "PopTransformLayer"
+	case TypePushShaderLayer:
+		return "PushShaderLayer"
+	case TypeLayer:
+		return "Layer"
+	case TypeSharedShader:
+		return "SharedShader"
 	case TypePushOpacity:
 		return "PushOpacity"
 	case TypePopOpacity:

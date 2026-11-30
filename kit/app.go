@@ -73,6 +73,9 @@ type FrameStats struct {
 	// Shapes rebuilt every frame are drawing that defeats the caches
 	// (see kit.DrawCache).
 	PathBuilds uint64
+	// Layer counters are running totals from the renderer (see gpu.Stats).
+	LayerCaptures, LayerEffects                                  uint64
+	LayerFallbacks, LayerEffectFallbacks, LayerTargetAllocations uint64
 }
 
 // LastFrame returns the figures for the last frame drawn; zero before the
@@ -82,6 +85,9 @@ func (a *App) LastFrame() FrameStats {
 	s := a.last
 	g := a.win.GPUStats()
 	s.Render, s.PathBuilds = g.Render, g.PathBuilds
+	s.LayerCaptures, s.LayerEffects = g.LayerCaptures, g.LayerEffects
+	s.LayerFallbacks = g.LayerFallbacks
+	s.LayerEffectFallbacks, s.LayerTargetAllocations = g.LayerEffectFallbacks, g.LayerTargetAllocations
 	return s
 }
 

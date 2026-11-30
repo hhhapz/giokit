@@ -70,16 +70,32 @@ func (s *shaderOps) reset() {
 	s.texels = s.texels[:0]
 }
 
-// decodeShaderOp reads a TypeShader op and the parameter chunks that follow
-// it.
+// decodeShaderOp reads a shader op and its inline parameters, and overlays
+// them on the current shared block if the op has one.
 func (d *drawOps) decodeShaderOp(r *ops.Reader, data []byte, refs []any) shaderBrush {
-	bo := binary.LittleEndian
+	start, end := d.decodeShaderParams(r, int(binary.LittleEndian.Uint32(data[5:])))
+	if len(refs) == 2 {
+		shared := *refs[1].(*[]float32)
+		offset := int(binary.LittleEndian.Uint32(data[ops.TypeShaderLen:]))
+		if len(shared) > paint.MaxShaderParams || offset > len(shared)-(end-start) {
+			panic("gpu: SharedParams override out of bounds")
+		}
+		d.shaders.scratch = append(d.shaders.scratch, shared...)
+		copy(d.shaders.scratch[end+offset:], d.shaders.scratch[start:end])
+		start, end = end, len(d.shaders.scratch)
+	}
 	b := shaderBrush{
 		shader:   refs[0].(*paint.Shader),
 		fallback: color.NRGBA{R: data[1], G: data[2], B: data[3], A: data[4]},
-		start:    len(d.shaders.scratch),
+		start:    start,
+		end:      end,
 	}
-	n := int(bo.Uint32(data[5:]))
+	return b
+}
+
+func (d *drawOps) decodeShaderParams(r *ops.Reader, n int) (start, end int) {
+	start = len(d.shaders.scratch)
+	bo := binary.LittleEndian
 	for n > 0 {
 		enc, ok := r.Decode()
 		if !ok || ops.OpType(enc.Data[0]) != ops.TypeShaderData {
@@ -91,8 +107,7 @@ func (d *drawOps) decodeShaderOp(r *ops.Reader, data []byte, refs []any) shaderB
 		}
 		n -= k
 	}
-	b.end = len(d.shaders.scratch)
-	return b
+	return start, len(d.shaders.scratch)
 }
 
 // shaderMaterial fills in the shader part of m, a paint of b over the
@@ -100,11 +115,6 @@ func (d *drawOps) decodeShaderOp(r *ops.Reader, data []byte, refs []any) shaderB
 // appends its parameter block.
 func (d *drawOps) shaderMaterial(m *material, b shaderBrush, rect f32.Rectangle, clip image.Rectangle) {
 	m.material = materialShader
-	m.shader = shaderMaterial{shader: b.shader, fallback: b.fallback, base: len(d.shaders.texels) / 4}
-	if n := 1 + (b.end-b.start+3)/4; m.shader.base+n > shaderParamsMaxRows*shaderParamsWidth {
-		m.shader.base = -1 // falls back in prepareShaders
-		return
-	}
 	sz := rect.Size()
 	if sz.X <= 0 || sz.Y <= 0 {
 		sz = f32.Pt(1, 1)
@@ -114,13 +124,22 @@ func (d *drawOps) shaderMaterial(m *material, b shaderBrush, rect f32.Rectangle,
 	m.uvTrans = f32.AffineId().
 		Scale(f32.Point{}, f32.Pt(csz.X/sz.X, csz.Y/sz.Y)).
 		Offset(f32.Pt((cmin.X-rect.Min.X)/sz.X, (cmin.Y-rect.Min.Y)/sz.Y))
+	m.shader = shaderMaterial{shader: b.shader, fallback: b.fallback, base: d.shaderParamBlock(rect.Min, sz, b.start, b.end)}
+}
+
+func (d *drawOps) shaderParamBlock(origin, sz f32.Point, start, end int) int {
 	t := d.shaders.texels
-	t = append(t, rect.Min.X, rect.Min.Y, sz.X, sz.Y)
-	t = append(t, d.shaders.scratch[b.start:b.end]...)
+	base := len(t) / 4
+	if n := 1 + (end-start+3)/4; base+n > shaderParamsMaxRows*shaderParamsWidth {
+		return -1
+	}
+	t = append(t, origin.X, origin.Y, sz.X, sz.Y)
+	t = append(t, d.shaders.scratch[start:end]...)
 	for len(t)%4 != 0 {
 		t = append(t, 0)
 	}
 	d.shaders.texels = t
+	return base
 }
 
 // shaderPipelines are the pipelines of one paint.Shader: [fbo][cover].
@@ -254,7 +273,7 @@ func (r *renderer) buildPipelines(p *shaderPipelines, src paint.ShaderSources) e
 func (r *renderer) prepareShaders(d *drawOps) {
 	imgs := d.imageOps
 	s := &r.shaders
-	drawn := false
+	drawn := r.prepareLayerEffects(d.layerQuads)
 	for i := range imgs {
 		m := &imgs[i].material
 		if m.material != materialShader {
@@ -281,6 +300,12 @@ func (r *renderer) prepareShaders(d *drawOps) {
 		for i := range imgs {
 			if m := &imgs[i].material; m.material == materialShader {
 				r.shaderFallback(m, err)
+			}
+		}
+		for i := range d.layerQuads {
+			if l := &d.layerQuads[i]; l.pipes != nil {
+				r.layerEffectFallback(err)
+				l.pipes = nil
 			}
 		}
 		return

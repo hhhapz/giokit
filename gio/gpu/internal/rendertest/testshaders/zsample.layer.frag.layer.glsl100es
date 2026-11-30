@@ -1,0 +1,92 @@
+#version 100
+precision highp float;
+precision highp int;
+
+uniform highp sampler2D gk_params;
+uniform highp sampler2D gk_source;
+
+varying highp vec2 vParams;
+varying highp vec3 vSource;
+varying highp vec4 vSourceRect;
+varying highp vec4 vClip;
+varying highp vec2 vUV;
+
+highp vec4 gk_texel(highp float i)
+{
+    highp float k = floor(vParams.x + 0.5) + i;
+    highp float y = floor(k / 1024.0);
+    highp float x = k - (y * 1024.0);
+    return texture2D(gk_params, vec2((x + 0.5) / 1024.0, (y + 0.5) * vParams.y));
+}
+
+highp vec4 gk_param(mediump int i)
+{
+    highp float param = float(i) + 1.0;
+    return gk_texel(param);
+}
+
+highp vec2 gk_source_size()
+{
+    return vSource.xy;
+}
+
+highp vec2 gk_origin()
+{
+    highp float param = 0.0;
+    return gk_texel(param).xy;
+}
+
+highp vec2 gk_size()
+{
+    highp float param = 0.0;
+    return gk_texel(param).zw;
+}
+
+highp vec4 gk_sample_source(highp vec2 uv)
+{
+    highp vec2 edge = vec2(vSource.z - 1.0) / vSource.xy;
+    highp vec2 p = clamp(uv, -edge, vec2(1.0) + edge);
+    return texture2D(gk_source, (p * vSourceRect.xy) + vSourceRect.zw);
+}
+
+highp vec4 shade(inout highp vec2 uv)
+{
+    mediump int param = 0;
+    highp vec4 args = gk_param(param);
+    if (args.x == 1.0)
+    {
+        uv.x = (1.0 - uv.x) + (args.y / gk_source_size().x);
+    }
+    else
+    {
+        if (args.x == 2.0)
+        {
+            uv = (uv - vec2(0.5)) * 1000.0;
+        }
+        else
+        {
+            if (args.x == 3.0)
+            {
+                uv = ((gk_origin() + (uv * gk_size())) - args.yz) / gk_source_size();
+                if (uv.x < 0.0)
+                {
+                    return vec4(0.0, 0.0, 1.0, 1.0);
+                }
+            }
+        }
+    }
+    highp vec2 param_1 = uv;
+    return gk_sample_source(param_1) * args.w;
+}
+
+void main()
+{
+    if (any(lessThan(vClip, vec4(0.0))))
+    {
+        discard;
+    }
+    highp vec2 param = vUV;
+    highp vec4 _213 = shade(param);
+    gl_FragData[0] = _213;
+}
+

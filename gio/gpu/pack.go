@@ -76,7 +76,7 @@ func (p *packer) tryAdd(s image.Point) (placement, bool) {
 			}
 			size.Y = y
 		}
-		if size.X*size.Y < bestSize.X*bestSize.Y {
+		if bestIdx == nil || size.X*size.Y < bestSize.X*bestSize.Y {
 			bestIdx = space
 			bestSize = size
 		}

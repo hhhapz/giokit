@@ -10,7 +10,32 @@ import (
 )
 
 var (
-	Shader_paint_vert = shader.Sources{
+	Shader_layer_frag = shader.Sources{
+		Name:     "layer.frag",
+		Inputs:   []shader.InputLocation{{Name: "vUV", Location: 0, Semantic: "TEXCOORD", SemanticIndex: 0, Type: 0x0, Size: 2}, {Name: "vClip", Location: 1, Semantic: "TEXCOORD", SemanticIndex: 1, Type: 0x0, Size: 4}, {Name: "vSourceRect", Location: 2, Semantic: "TEXCOORD", SemanticIndex: 2, Type: 0x0, Size: 4}},
+		Textures: []shader.TextureBinding{{Name: "tex", Binding: 0}},
+	}
+	//go:embed zlayer.frag.0.spirv
+	zlayer_frag_0_spirv string
+	//go:embed zlayer.frag.0.glsl100es
+	zlayer_frag_0_glsl100es string
+	//go:embed zlayer.frag.0.glsl150
+	zlayer_frag_0_glsl150 string
+	Shader_layer_vert     = shader.Sources{
+		Name:   "layer.vert",
+		Inputs: []shader.InputLocation{{Name: "pos", Location: 0, Semantic: "TEXCOORD", SemanticIndex: 0, Type: 0x0, Size: 2}, {Name: "uv", Location: 1, Semantic: "TEXCOORD", SemanticIndex: 1, Type: 0x0, Size: 2}},
+		Uniforms: shader.UniformsReflection{
+			Locations: []shader.UniformLocation{{Name: "_block.x", Type: 0x0, Size: 4, Offset: 0}, {Name: "_block.y", Type: 0x0, Size: 4, Offset: 16}, {Name: "_block.sourceRect", Type: 0x0, Size: 4, Offset: 32}, {Name: "_block.clipRect", Type: 0x0, Size: 4, Offset: 48}, {Name: "_block.sourceInfo", Type: 0x0, Size: 4, Offset: 64}, {Name: "_block.params", Type: 0x0, Size: 4, Offset: 80}},
+			Size:      96,
+		},
+	}
+	//go:embed zlayer.vert.0.spirv
+	zlayer_vert_0_spirv string
+	//go:embed zlayer.vert.0.glsl100es
+	zlayer_vert_0_glsl100es string
+	//go:embed zlayer.vert.0.glsl150
+	zlayer_vert_0_glsl150 string
+	Shader_paint_vert     = shader.Sources{
 		Name:   "paint.vert",
 		Inputs: []shader.InputLocation{{Name: "pos", Location: 0, Semantic: "TEXCOORD", SemanticIndex: 0, Type: 0x0, Size: 2}, {Name: "uv", Location: 1, Semantic: "TEXCOORD", SemanticIndex: 1, Type: 0x0, Size: 2}},
 		Uniforms: shader.UniformsReflection{
@@ -33,6 +58,42 @@ func init() {
 		d3d11    = runtime.GOOS == "windows"
 		vulkan   = runtime.GOOS == "linux" || runtime.GOOS == "android"
 	)
+	if vulkan {
+		Shader_layer_frag.SPIRV = zlayer_frag_0_spirv
+	}
+	if opengles {
+		Shader_layer_frag.GLSL100ES = zlayer_frag_0_glsl100es
+	}
+	if opengl {
+		Shader_layer_frag.GLSL150 = zlayer_frag_0_glsl150
+	}
+	if d3d11 {
+	}
+	if runtime.GOOS == "darwin" {
+	}
+	if runtime.GOOS == "ios" {
+		if runtime.GOARCH == "amd64" {
+		} else {
+		}
+	}
+	if vulkan {
+		Shader_layer_vert.SPIRV = zlayer_vert_0_spirv
+	}
+	if opengles {
+		Shader_layer_vert.GLSL100ES = zlayer_vert_0_glsl100es
+	}
+	if opengl {
+		Shader_layer_vert.GLSL150 = zlayer_vert_0_glsl150
+	}
+	if d3d11 {
+	}
+	if runtime.GOOS == "darwin" {
+	}
+	if runtime.GOOS == "ios" {
+		if runtime.GOARCH == "amd64" {
+		} else {
+		}
+	}
 	if vulkan {
 		Shader_paint_vert.SPIRV = zpaint_vert_0_spirv
 	}

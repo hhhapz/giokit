@@ -210,6 +210,12 @@ type window struct {
 
 	configured        bool
 	lastFrameCallback *C.struct_wl_callback
+	// frameAsked is when lastFrameCallback was requested, and frameLate
+	// fires frameCallbackTimeout later, should the compositor never answer
+	// it (giokit patch).
+	frameAsked time.Time
+	frameLate  *time.Timer
+	frameTimer chan struct{}
 
 	animating bool
 	// The most recent configure serial waiting to be ack'ed.
@@ -1456,6 +1462,11 @@ func (w *window) dispatch() {
 		return
 	}
 	select {
+	case <-w.frameTimer:
+		w.frameOverdue()
+	default:
+	}
+	select {
 	case e := <-w.clipReads:
 		w.disp.readClipClose = nil
 		w.ProcessEvent(e)
@@ -1611,6 +1622,9 @@ func (w *window) destroy() {
 	if w.lastFrameCallback != nil {
 		C.wl_callback_destroy(w.lastFrameCallback)
 		w.lastFrameCallback = nil
+	}
+	if w.frameLate != nil {
+		w.frameLate.Stop()
 	}
 	if w.cursor.surf != nil {
 		C.wl_surface_destroy(w.cursor.surf)
@@ -2018,6 +2032,7 @@ func (w *window) draw(sync bool) {
 		return
 	}
 	if anim {
+		w.askFrame()
 		w.lastFrameCallback = C.wl_surface_frame(w.surf)
 		// Use the surface as listener data for gio_onFrameDone.
 		C.wl_callback_add_listener(w.lastFrameCallback, &C.gio_callback_listener, unsafe.Pointer(w.surf))
@@ -2030,6 +2045,41 @@ func (w *window) draw(sync bool) {
 		},
 		Sync: sync,
 	})
+}
+
+// frameCallbackTimeout is how long an animating window waits for the
+// compositor's frame callback before drawing anyway. A compositor may never
+// answer one (seen on niri at startup), which would stop animation until
+// input arrived. giokit patch.
+const frameCallbackTimeout = 100 * time.Millisecond
+
+// askFrame starts the wait for a frame callback.
+func (w *window) askFrame() {
+	w.frameAsked = time.Now()
+	if w.frameLate == nil {
+		w.frameTimer = make(chan struct{}, 1)
+		w.frameLate = time.AfterFunc(frameCallbackTimeout, func() {
+			select {
+			case w.frameTimer <- struct{}{}:
+			default:
+			}
+			w.Invalidate()
+		})
+		return
+	}
+	w.frameLate.Reset(frameCallbackTimeout)
+}
+
+// frameOverdue drops a frame callback the compositor hasn't answered in
+// time, and draws.
+func (w *window) frameOverdue() {
+	if w.lastFrameCallback == nil || time.Since(w.frameAsked) < frameCallbackTimeout {
+		return
+	}
+	gtrace("wl_frame_overdue", "ms", time.Since(w.frameAsked).Milliseconds())
+	C.wl_callback_destroy(w.lastFrameCallback)
+	w.lastFrameCallback = nil
+	w.draw(false)
 }
 
 func (w *window) display() *C.struct_wl_display {

@@ -67,6 +67,8 @@ public final class GioView extends SurfaceView implements Choreographer.FrameCal
 	private final float scrollYScale;
 	private final AccessibilityManager accessManager;
 	private int keyboardHint;
+	// giokit: whether a text field has the keyboard.
+	private boolean textInput;
 
 	private long nhandle;
 
@@ -131,14 +133,20 @@ public final class GioView extends SurfaceView implements Choreographer.FrameCal
 		if (nhandle != 0) {
 			onKeyEvent(nhandle, keyCode, event.getUnicodeChar(), event.getMetaState(), true, event.getEventTime());
 		}
-		return false;
+		return claimsKey(keyCode);
 	}
 
 	@Override public boolean onKeyUp(int keyCode, KeyEvent event) {
 		if (nhandle != 0) {
 			onKeyEvent(nhandle, keyCode, event.getUnicodeChar(), event.getMetaState(), false, event.getEventTime());
 		}
-		return false;
+		return claimsKey(keyCode);
+	}
+
+	// giokit: Android turns an unhandled Escape into Back, which would act
+	// a second time on one press, or leave the app.
+	private boolean claimsKey(int keyCode) {
+		return nhandle != 0 && keyCode == KeyEvent.KEYCODE_ESCAPE;
 	}
 
 	@Override public boolean onGenericMotionEvent(MotionEvent event) {
@@ -179,7 +187,10 @@ public final class GioView extends SurfaceView implements Choreographer.FrameCal
 		   flags |= SYSTEM_UI_FLAG_HIDE_NAVIGATION;
 		   flags |= SYSTEM_UI_FLAG_FULLSCREEN;
 		   flags |= SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN;
+		   // giokit: a stable layout keeps insets for the hidden bars.
+		   flags &= ~SYSTEM_UI_FLAG_LAYOUT_STABLE;
 		} else {
+		   flags |= SYSTEM_UI_FLAG_LAYOUT_STABLE;
 		   flags &= ~SYSTEM_UI_FLAG_IMMERSIVE_STICKY;
 		   flags &= ~SYSTEM_UI_FLAG_HIDE_NAVIGATION;
 		   flags &= ~SYSTEM_UI_FLAG_FULLSCREEN;
@@ -406,6 +417,11 @@ public final class GioView extends SurfaceView implements Choreographer.FrameCal
 	}
 
 	@Override public InputConnection onCreateInputConnection(EditorInfo editor) {
+		// giokit: with no text field focused, offer none, so the input method
+		// leaves a hardware keyboard's keys to the app and stays away.
+		if (!textInput) {
+			return null;
+		}
 		Snippet snip = getSnippet();
 		editor.inputType = this.keyboardHint;
 		editor.imeOptions = EditorInfo.IME_FLAG_NO_FULLSCREEN | EditorInfo.IME_FLAG_NO_EXTRACT_UI;
@@ -430,11 +446,19 @@ public final class GioView extends SurfaceView implements Choreographer.FrameCal
 
 	void showTextInput() {
 		GioView.this.requestFocus();
+		if (!textInput) {
+			textInput = true;
+			restartInput();
+		}
 		imm.showSoftInput(GioView.this, 0);
 	}
 
 	void hideTextInput() {
 		imm.hideSoftInputFromWindow(getWindowToken(), 0);
+		if (textInput) {
+			textInput = false;
+			restartInput();
+		}
 	}
 
 	@Override protected boolean fitSystemWindows(Rect insets) {

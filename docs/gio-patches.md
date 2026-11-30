@@ -55,6 +55,8 @@ Our changes to upstream (the versions in `gio/UPSTREAM`), by area:
 | Vulkan descriptors | A draw rebinds the descriptor set it used last when its textures are unchanged, and descriptor writes, image barriers and buffer-to-image copies are built on the C stack (`internal/vk/giokit_desc.go`): textured draws no longer allocate. |
 | GL shader source | The Unix GL wrapper copies shader source to C memory; it passed a pointer to an unpinned Go pointer, which cgo rejects for heap strings. |
 | Web | Delivers key events from the window when no text input has focus, so shortcuts and key handlers work in the browser (upstream only listens on the hidden textarea, which is focused only for text input). |
+| Android keys | Offers the input method a connection only while a text field has the keyboard, so a hardware keyboard's keys reach the app and no on-screen keyboard appears for them; claims Escape, which Android otherwise turns into Back (`app/GioView.java`). |
+| Android fullscreen | Drops the stable layout while fullscreen, so hidden bars leave no insets (`app/GioView.java`). |
 
 ## Patch Details
 

@@ -41,6 +41,9 @@ type App struct {
 	// status and navigation bars where the system draws them opaque, with
 	// their icons dark or light to suit. Read every frame, so it may change.
 	Background color.NRGBA
+	// Fullscreen opens the window fullscreen. On Android it hides the status
+	// and navigation bars, which a swipe from an edge shows for a moment.
+	Fullscreen bool
 	// OnPanic, if set, receives a panic from a Post callback (Spawn's done
 	// included) instead of letting it crash the program; the other queued
 	// callbacks still run. Log it and keep going, or show an error.
@@ -234,6 +237,9 @@ func (a *App) Run(frame func(gtx layout.Context)) error {
 		defer stop()
 	}
 	a.win.Option(app.Title(a.Title), app.Size(a.Width, a.Height))
+	if a.Fullscreen {
+		a.win.Option(app.Fullscreen.Option())
+	}
 	var ops op.Ops
 	var win Window
 	var pacing framePacing

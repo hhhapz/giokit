@@ -76,6 +76,10 @@ type FrameStats struct {
 	// Layer counters are running totals from the renderer (see gpu.Stats).
 	LayerCaptures, LayerEffects                                  uint64
 	LayerFallbacks, LayerEffectFallbacks, LayerTargetAllocations uint64
+	// Animating reports whether the frame asked for the next one straight
+	// away. Only then is the gap to the next frame its pace: a frame drawn
+	// for input or a timer follows a wait, not a slow frame.
+	Animating bool
 }
 
 // LastFrame returns the figures for the last frame drawn; zero before the
@@ -84,7 +88,7 @@ type FrameStats struct {
 func (a *App) LastFrame() FrameStats {
 	s := a.last
 	g := a.win.GPUStats()
-	s.Render, s.PathBuilds = g.Render, g.PathBuilds
+	s.Render, s.PathBuilds, s.Animating = g.Render, g.PathBuilds, g.Animating
 	s.LayerCaptures, s.LayerEffects = g.LayerCaptures, g.LayerEffects
 	s.LayerFallbacks = g.LayerFallbacks
 	s.LayerEffectFallbacks, s.LayerTargetAllocations = g.LayerEffectFallbacks, g.LayerTargetAllocations

@@ -23,11 +23,17 @@ type GPUStats struct {
 	// Layer counters are running totals from gpu.Stats.
 	LayerCaptures, LayerEffects                                  uint64
 	LayerFallbacks, LayerEffectFallbacks, LayerTargetAllocations uint64
+	// Animating reports whether the last frame asked for the next one
+	// straight away (an animation running). The time until the next frame
+	// is then that frame's pace; otherwise the window waited for input or
+	// a timer, and the gap says nothing about how fast frames are drawn.
+	Animating bool
 }
 
 type gpuStats struct {
-	render atomic.Int64 // ns
-	paths  atomic.Uint64
+	render    atomic.Int64 // ns
+	paths     atomic.Uint64
+	animating atomic.Bool
 
 	captures, effects, fallbacks, effectFallbacks, targets atomic.Uint64
 }
@@ -37,7 +43,7 @@ type gpuStats struct {
 func (w *Window) GPUStats() GPUStats {
 	s := &w.giokitGPU
 	return GPUStats{
-		Render: time.Duration(s.render.Load()), PathBuilds: s.paths.Load(),
+		Render: time.Duration(s.render.Load()), PathBuilds: s.paths.Load(), Animating: s.animating.Load(),
 		LayerCaptures: s.captures.Load(), LayerEffects: s.effects.Load(),
 		LayerFallbacks: s.fallbacks.Load(), LayerEffectFallbacks: s.effectFallbacks.Load(),
 		LayerTargetAllocations: s.targets.Load(),

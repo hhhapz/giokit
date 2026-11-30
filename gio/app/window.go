@@ -252,6 +252,7 @@ func (w *Window) processFrame(frame *op.Ops, ack chan<- struct{}) {
 		return
 	}
 	w.updateState()
+	w.giokitGPU.animating.Store(w.animating) // giokit: the frame's own redraw request, before input adds any
 	w.updateCursor()
 }
 

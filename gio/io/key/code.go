@@ -15,7 +15,8 @@ import (
 // There are codes for the letters ("KeyA"-"KeyZ"), the digits
 // ("Digit0"-"Digit9"), "Backquote", "Minus", "Equal", "BracketLeft",
 // "BracketRight", "Backslash", "Semicolon", "Quote", "Comma", "Period",
-// "Slash", "IntlBackslash" and "Space".
+// "Slash", "IntlBackslash" and "Space", and for the number pad's digits
+// ("Numpad0"-"Numpad9"), whatever Num Lock has them type.
 //
 // Bind by Code for keys chosen for where they sit, such as a game's WASD,
 // and by Name for keys chosen for what they say, such as Ctrl+S. Platforms

@@ -8,6 +8,7 @@ package keylayout
 
 import (
 	"maps"
+	"strings"
 	"sync"
 )
 
@@ -23,14 +24,22 @@ var US = map[string]string{
 	"Backquote": "`", "Minus": "-", "Equal": "=", "BracketLeft": "[", "BracketRight": "]",
 	"Backslash": `\`, "Semicolon": ";", "Quote": "'", "Comma": ",", "Period": ".", "Slash": "/",
 	"IntlBackslash": `\`, "Space": "Space",
+	// The number pad's digits, told apart from the typing area's.
+	"Numpad0": "0", "Numpad1": "1", "Numpad2": "2", "Numpad3": "3", "Numpad4": "4",
+	"Numpad5": "5", "Numpad6": "6", "Numpad7": "7", "Numpad8": "8", "Numpad9": "9",
 }
 
+// fixed reports whether no layout renames the key at code: the number pad,
+// which types arrows or digits by Num Lock.
+func fixed(code string) bool { return strings.HasPrefix(code, "Numpad") }
+
 // usCode is US inverted, for naming the physical key of an event that came
-// without one. IntlBackslash has no US key of its own.
+// without one. IntlBackslash has no US key of its own, and a digit is taken
+// to be the typing area's.
 var usCode = func() map[string]string {
 	m := make(map[string]string, len(US))
 	for c, n := range US {
-		if c != "IntlBackslash" {
+		if c != "IntlBackslash" && !fixed(c) {
 			m[n] = c
 		}
 	}
@@ -44,7 +53,7 @@ var (
 
 // Set records that the current layout types name with the key at code.
 func Set(code, name string) {
-	if _, ok := US[code]; !ok || name == "" {
+	if _, ok := US[code]; !ok || name == "" || fixed(code) {
 		return
 	}
 	mu.Lock()
@@ -57,7 +66,7 @@ func Set(code, name string) {
 // reported, so a common layout that agrees with the press takes over every
 // key: one press is enough to relabel them all.
 func Learn(code, name string) {
-	if _, ok := US[code]; !ok || name == "" {
+	if _, ok := US[code]; !ok || name == "" || fixed(code) {
 		return
 	}
 	mu.Lock()
@@ -162,6 +171,8 @@ var evdev = [...]string{
 	37: "KeyK", 38: "KeyL", 39: "Semicolon", 40: "Quote", 41: "Backquote", 43: "Backslash",
 	44: "KeyZ", 45: "KeyX", 46: "KeyC", 47: "KeyV", 48: "KeyB", 49: "KeyN", 50: "KeyM",
 	51: "Comma", 52: "Period", 53: "Slash", 57: "Space", 86: "IntlBackslash",
+	71: "Numpad7", 72: "Numpad8", 73: "Numpad9", 75: "Numpad4", 76: "Numpad5", 77: "Numpad6",
+	79: "Numpad1", 80: "Numpad2", 81: "Numpad3", 82: "Numpad0",
 }
 
 // EvdevCodes lists the evdev key codes Evdev names, for querying a whole layout.
@@ -193,4 +204,6 @@ var mac = [...]string{
 	0x25: "KeyL", 0x26: "KeyJ", 0x27: "Quote", 0x28: "KeyK", 0x29: "Semicolon", 0x2A: "Backslash",
 	0x2B: "Comma", 0x2C: "Slash", 0x2D: "KeyN", 0x2E: "KeyM", 0x2F: "Period", 0x31: "Space",
 	0x32: "Backquote",
+	0x52: "Numpad0", 0x53: "Numpad1", 0x54: "Numpad2", 0x55: "Numpad3", 0x56: "Numpad4",
+	0x57: "Numpad5", 0x58: "Numpad6", 0x59: "Numpad7", 0x5B: "Numpad8", 0x5C: "Numpad9",
 }

@@ -115,7 +115,7 @@ go test ./...
 go get github.com/hhhapz/giokit@latest
 ```
 
-`giokit` includes its own fork of Gio in `gio/` (`github.com/hhhapz/giokit/gio/...`). Import Gio packages from `github.com/hhhapz/giokit/gio/...` rather than `gioui.org/...` (see [docs/gio-patches.md](docs/gio-patches.md)).
+`giokit` ships an in-tree, synced fork of Gio in `gio/` (`github.com/hhhapz/giokit/gio/...`) so `go get` works without `replace` directives while providing streaming video textures, custom fragment shaders and paint layers, physical key codes, WAI-ARIA semantics, and platform fixes. Import Gio packages from `github.com/hhhapz/giokit/gio/...` rather than `gioui.org/...` (see [Relationship to Upstream Gio and the `gio/` Fork](docs/gio-patches.md) for design differences and trade-offs).
 
 ## Documentation
 
@@ -129,8 +129,8 @@ Guides:
 
 Internals:
 - [Architecture](docs/architecture.md): Frame lifecycle, focus and key dispatch, semantic model, and cost model.
+- [Relationship to Upstream Gio (`gio/`)](docs/gio-patches.md): Why `giokit` forks Gio, how their philosophies differ, trade-offs, and patch summary.
 - [Pitfalls](docs/pitfalls.md): Common Gio and immediate-mode bugs and how to avoid them.
-- [Gio Fork](docs/gio-patches.md): Upstream sync workflow and summary of changes in `gio/`.
 
 ## Contributing
 

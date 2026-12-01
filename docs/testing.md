@@ -1,6 +1,6 @@
 # Testing with kittest
 
-`kittest` runs your `Frame` function through Gio's layout engine, sends pointer and keyboard events through a real `input.Router`, and renders every frame into an offscreen GPU framebuffer (Metal on macOS, Direct3D 11 on Windows, surfaceless EGL on Linux and BSD, and offscreen WebGL on WebAssembly). It opens no windows and requires no display server.
+`kittest` runs your `Frame` function through Gio's layout engine, sends pointer and keyboard events through a real `input.Router`, and renders every frame into an offscreen GPU framebuffer (Metal on macOS, Direct3D 11 with automatic WARP fallback on Windows, surfaceless EGL or Vulkan on Linux and BSD, and offscreen WebGL on WebAssembly). It opens no windows and requires no display server.
 
 ## Creating a Harness
 
@@ -8,13 +8,12 @@
 |---|---|
 | `kittest.NewT(t, wdp, hdp, frame)` | Scale `1.0`. Reports failures through `t`, registers `t.Cleanup(h.Release)`, and saves the final frame to `$KITTEST_SHOTS/<TestName>.png` when `KITTEST_SHOTS` is set. Skips if no GPU is available unless `KITTEST_REQUIRE_GPU=1` is set. |
 | `kittest.NewTAt(t, wdp, hdp, scale, frame)` | Same as `NewT` at a custom scale factor (such as `1.5` or `2.0`). |
-| `kittest.New(wdp, hdp, scale, frame)` | Standalone constructor without `testing.TB`, used for screenshot tools. Collects findings in `h.Problems()`. Call `h.Release()` when done. |
+| `kittest.New(wdp, hdp, scale, frame)` | Standalone constructor without `testing.TB`, used for CLI `-shot` flags. Collects findings in `h.Problems()`. Call `h.Release()` when done. |
 
-On a headless Linux machine or container without a hardware GPU, set `LIBGL_ALWAYS_SOFTWARE=1` to run on Mesa `llvmpipe`.
-
-With the Gio fork, Linux windows render with Vulkan where they can, but headless rendering stays on EGL. Run `GIOKIT_GPU=vulkan go test ./...` to cover the Vulkan renderer too (`GIOKIT_GPU=opengl` forces EGL in windows). It is slower for screenshot-heavy suites: Gio reads pixels back through uncached memory on Vulkan.
-
-Video decoding in `media` has three paths: software, GPU decode with readback to RGBA (VA-API, D3D11VA or VideoToolbox), and GPU decode with zero-copy DMA-BUF export (VA-API on Linux). `media`'s `TestPaths` decodes every test clip on each path the machine has and skips the rest with the reason; `Frame.Path()` reports which path produced a frame. `GIOKIT_VIDEO` (`software`, `readback`, `zerocopy`, `vaapi`, `d3d11va`, `videotoolbox`) forces a path for decoders left on `media.HardwareAuto`, such as an app's video under test.
+Environment overrides for backend testing:
+- On headless Linux without a hardware GPU, set `LIBGL_ALWAYS_SOFTWARE=1` to run on Mesa `llvmpipe`.
+- On Linux, headless rendering defaults to EGL; set `GIOKIT_GPU=vulkan` to exercise the Vulkan renderer instead (`GIOKIT_GPU=opengl` forces EGL in live Wayland windows). On Windows, `GIOKIT_GPU=warp` forces the Direct3D 11 WARP software rasterizer.
+- For `media` video tests, `GIOKIT_VIDEO` (`software`, `readback`, `zerocopy`, `vaapi`, `d3d11va`, `videotoolbox`) overrides decoders configured with `media.HardwareAuto`.
 
 Fields on `*kittest.Harness`:
 - `h.Theme = th`: attaches the `*kit.Theme` so `Audit` can check for missing font glyphs and measure sub-pixel text contrast against the palette. Set `h.Theme` again if your UI switches themes during a test.
@@ -33,14 +32,15 @@ Every input call settles immediate redraws and finite animations, and (when `h.S
 - By pixel coordinates: `h.Move(pt)`, `h.Click(pt)`, `h.ClickMods(pt, mods)`, `h.DoubleClick(pt)`, `h.RightClick(pt)`, `h.Scroll(pt, dy)`, `h.Drag(from, to)`.
 - `h.Cursor()` returns the `pointer.Cursor` requested at the current pointer position.
 
-### Keyboard Input
+### Keyboard, Gamepad, and Platform Fakes
 
-- `h.Key(name, mods)`: sends a single key press. Unclaimed `Tab` and `Shift+Tab` presses move focus just as in a live window.
+- `h.Key(name, mods)`, `h.KeyDown(name, mods)`, `h.KeyUp(name, mods)`: send key press or release events. Unclaimed `Tab` and `Shift+Tab` presses move focus just as in a live window.
 - `h.Keys(names...)`: sends multiple key presses in a single frame before settling.
-- `h.KeyCode("KeyQ", "A", 0)`: presses a physical key as another layout types it (here AZERTY), for bindings by place; `h.Key` sends no physical code, so those bindings see the US layout.
+- `h.KeyCode(code, name, mods)`: sends a physical key code paired with the character produced by a non-US layout (for example `h.KeyCode("KeyQ", "A", 0)` on AZERTY), testing positional keybindings.
 - `h.Chord("Shortcut+K")`: parses and sends a key chord (`"Shortcut"` resolves to `Cmd` on macOS and `Ctrl` on Windows and Linux).
 - `h.Tab(back)`: presses `Tab` (`false`) or `Shift+Tab` (`true`).
 - `h.Type(text)`: inserts text into the focused `widget.Editor`.
+- Gamepads, file dialogs, and persistence: inject `*pad.Fake` (`pad.NewSource(fake, h.App())`), `*desktop.Fake`, and `store.Dir(t.TempDir())` or `store.Memory()` to test controller input, file choosers, and saved state headlessly.
 
 ## Virtual Time, Animations, and Async Tasks
 
@@ -87,7 +87,7 @@ h.ExpectText("Loaded 42 items")
 - `h.ExpectEscapeCloses(id)`: presses `Escape` and checks that `id` is gone.
 - `h.ExpectGolden(name)`: compares against `testdata/golden/<name>.png` (`KITTEST_UPDATE=1` writes it).
 
-## Automatic Checks and Audits
+## Automatic Checks and GPU Assertions
 
 ### Stale-Frame Check (`h.Strict`)
 
@@ -95,10 +95,10 @@ After each input settles, `kittest` renders one extra frame with no input and co
 
 ### GPU Path Builds (`h.ExpectPathBuilds`)
 
-The renderer caches a filled shape by the operation that drew it, so shapes drawn straight into `gtx.Ops` are flattened and uploaded again every frame (pitfall 26). `h.PathBuilds()` is the harness GPU's running count of shapes built, and `h.PathBuildsDuring(act)` returns the shapes built and frames drawn while `act` ran. `h.ExpectPathBuilds(max, act)` fails if those frames built more than `max` shapes each, on average. Use it on frames that move things rather than change them (scrolling, dragging, sliding panels, hover), after one warm-up frame of the same kind so first recordings aren't counted:
+Filled shapes drawn directly into `gtx.Ops` without `kit.DrawCache` are flattened and uploaded to the GPU on every frame ([graphics-and-media.md](graphics-and-media.md)). `h.PathBuilds()` returns the running count of shapes built, `h.PathBuildsDuring(act)` returns `(builds, frames)` for `act`, and `h.ExpectPathBuilds(max, act)` fails if `act` built more than `max` shapes per frame on average. Run one warm-up frame first so initial cache recordings are not counted:
 
 ```go
-h.ScrollID("settings", 120) // warm up
+h.ScrollID("settings", 120) // warm up recordings
 h.ExpectPathBuilds(2, func() {
 	for range 5 {
 		h.ScrollID("settings", 120)
@@ -106,11 +106,9 @@ h.ExpectPathBuilds(2, func() {
 })
 ```
 
-It is not part of `ExpectClean`: kit's own rounded backgrounds and borders are drawn uncached, which is fine for screens that only redraw on input.
-
 ### Shader Paints (`h.ExpectShadersDrawn`)
 
-A `paint.ShaderOp` that the backend cannot draw fills with its `Fallback` colour instead of failing ([shaders.md](shaders.md)), so a snapshot alone cannot tell an effect from its fallback. `h.ExpectShadersDrawn(act)` fails if any shader paint in the frames `act` drew fell back, reporting why. `h.GPUStats()` returns the GPU's running totals (`PathBuilds`, `ShaderPipelines`, `ShaderFallbacks`) and `h.ShaderErr()` the latest fallback reason. Direct3D and Metal always fall back until their shader variants are generated, so gate the check on platforms that should draw.
+When a backend cannot draw a `paint.ShaderOp`, it fills with `ShaderOp.Fallback` instead of returning an error ([graphics-and-media.md](graphics-and-media.md)). `h.ExpectShadersDrawn(act)` fails if any shader paint during `act` fell back, reporting the reason. `h.GPUStats()` returns running renderer counters (`PathBuilds`, `ShaderPipelines`, `ShaderFallbacks`, `LayerCaptures`, `LayerEffects`, `LayerFallbacks`) and `h.ShaderErr()` returns the latest fallback error.
 
 ### Structural and Pixel Audits (`h.Audit()` / `h.ExpectClean()`)
 
@@ -151,4 +149,4 @@ Run an app with `GIOKIT_TRACE=1` to write frame pacing and scroll diagnostics (`
 GIOKIT_TRACE=1 go run ./examples/gallery 2>trace.log
 ```
 
-When building against the patched Gio fork, importing `_ "github.com/hhhapz/giokit/kit/forktrace"` also logs low-level window and scroll events. `go run ./examples/scrolltest` opens an interactive scroll benchmark window.
+Importing `_ "github.com/hhhapz/giokit/kit/forktrace"` also logs low-level window and Wayland scroll events (`wl_axis*`, `scroll_flush`, `gpu_frame`, `present`). `go run ./examples/scrolltest` opens an interactive scroll benchmark window.

@@ -9,7 +9,7 @@ Put detail in `docs/`, and add a pitfall here only as a one-line rule.
 
 ## Map
 
-- **`kit/`:** primitives only, one concern per file: tokens (`theme`, `palette`,
+- **`kit/`:** primitives only, one concern per file: tokens (`theme`, `themes`, `palette`,
   `color`, `tint`, `metrics`, `spacing`, `strings`, `tokens`), layout and drawing
   (`flex`, `flow`, `draw`, `drawcache`, `icon`, `widgets` text, `styledtext`, `table`, `anim`),
   input (`clickable`, `hover`, `focus`, `dispatch`, `keymap`, `actions`, `inputs`,
@@ -17,18 +17,18 @@ Put detail in `docs/`, and add a pitfall here only as a one-line rule.
   `pool`), layers (`overlay`, `root`), runner (`app`, `pacing`, `trace`).
 - **`kit/ui/`:** every component, as a props struct built only from kit's
   exported API, one family per file (`button`, `toggles`, `fields`, `menu`,
-  `combobox`, `datefield`, `navigation`, `overlays`, `display`; collections:
+  `combobox`, `datefield`, `navigation`, `overlays`, `display`, `shortcuts`; collections:
   `selection` shared by `list`, `tree`, `datatable`, plus `reorder`). `ui.go`
   holds the value/event contract. **`kit/x/`:** specialised widgets (`LogView`,
   `Lyrics`); **`kit/x/video`:** draws `paint.Stream`. **`kit/fonts/`:** bundled
-  font sets. **`kit/pad/`:** game controllers (evdev, XInput, GameController,
+  font sets and opt-in system fallbacks. **`kit/pad/`:** game controllers (evdev, XInput, GameController,
   Gamepad API; `Fake` for tests), `Map` bindings and `Nav` focus driving.
   **`kit/store/`:** persistent app data (`store.Open(name)`: the app data
   dir, Android's files dir, or localStorage; `Dir` and `Memory` for tests).
   **`desktop/`:** native file choosers and links (`desktop.Platform`), with a `Fake`.
 - **`kittest/`:** headless harness: `kittest.go` (lifecycle, `Settle`, `RunTasks`),
   `input`, `query`, `assert`, `audit`, `stale` (strict check), `a11y`,
-  `contrast`, `golden`, `sheet`; `conform/` is the control contract suite. Its
+  `contrast`, `paths`, `shaders`, `golden`, `sheet`; `conform/` is the control contract suite. Its
   `kittest_test.go` recreates each historical bug and proves the harness
   catches it. Keep that list growing.
 - **`examples/hello/`:** the README's minimal app and its test (keep them in sync).
@@ -42,10 +42,10 @@ Put detail in `docs/`, and add a pitfall here only as a one-line rule.
 - **`skills/giokit/SKILL.md`:** portable skill for projects that use giokit.
 - **`internal/bench/`:** rendering baselines (editor/terminal text, video).
 - **`media/`:** separate module (cgo, FFmpeg): video decoder for `paint.Stream`/
-  `video.Video`, with hardware decode and optional zero-copy DMA-BUF import.
-- **`docs/`:** `getting-started.md`, `architecture.md`, `components.md`,
-  `testing.md`, `pitfalls.md`, `gio-patches.md`, `shaders.md`, `static-ffmpeg.md` (`-tags
-  ffmpeg_static`, `scripts/ffmpeg-static.sh`).
+  `video.Video` (VA-API, D3D11VA, VideoToolbox, zero-copy DMA-BUF), plus `media/audio` (`miniaudio` PCM output).
+- **`docs/`:** `getting-started.md`, `layout-and-theming.md`, `components.md`,
+  `input-and-platform.md`, `graphics-and-media.md` (`DrawCache`, shaders, video/audio,
+  `-tags ffmpeg_static`), `testing.md`, `architecture.md`, `pitfalls.md`, `gio-patches.md`.
 
 ## Commands
 

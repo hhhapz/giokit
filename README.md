@@ -1,9 +1,9 @@
 # giokit
 
 > [!WARNING]
-> **Work in progress:** `giokit` is under active development and is not ready for production use. There are no tagged releases yet, consuming it requires a `replace` directive in `go.mod`, and APIs may still change as remaining platform and packaging issues are resolved.
+> **Work in progress:** `giokit` is under active development and pre-1.0. There are no tagged releases yet, and APIs may change before a stable release.
 
-`giokit` is a cross-platform desktop UI toolkit for Go built on [Gio](https://gioui.org) and modeled after [GPUI](https://www.gpui.rs/).
+`giokit` is a cross-platform UI toolkit for Go (desktop, mobile, and WebAssembly) built on [Gio](https://gioui.org) and modeled after [GPUI](https://www.gpui.rs/).
 
 State lives in plain Go structs owned by the UI goroutine. Each frame handles pending input first and then lays out the window from that state. Components are plain structs paired with explicit state values, styled from theme tokens, and tested headlessly.
 
@@ -105,27 +105,32 @@ func TestHello(t *testing.T) {
 go run ./examples/hello
 go run ./examples/gallery
 go run ./examples/music
+go run ./examples/padtest
 go test ./...
 ```
 
 ## Installation
 
-```go
-require github.com/hhhapz/giokit v0.0.0
-replace github.com/hhhapz/giokit => /path/to/giokit
+```sh
+go get github.com/hhhapz/giokit@latest
 ```
 
-`giokit` includes its own fork of Gio in `gio/` (`github.com/hhhapz/giokit/gio/...`), with streaming video, desktop editor keybindings, and Linux/Wayland fixes. Import Gio from there, never `gioui.org`; no `replace` is needed (see [docs/gio-patches.md](docs/gio-patches.md)).
+`giokit` includes its own fork of Gio in `gio/` (`github.com/hhhapz/giokit/gio/...`). Import Gio packages from `github.com/hhhapz/giokit/gio/...` rather than `gioui.org/...` (see [docs/gio-patches.md](docs/gio-patches.md)).
 
 ## Documentation
 
-- [Getting Started](docs/getting-started.md)
-- [Architecture](docs/architecture.md)
-- [Components and API](docs/components.md)
-- [Testing](docs/testing.md)
-- [Pitfalls](docs/pitfalls.md)
-- [Static FFmpeg](docs/static-ffmpeg.md)
-- [Gio Patches](docs/gio-patches.md)
+Guides:
+- [Getting Started](docs/getting-started.md): Setting up a window, structuring `Frame`, managing state, and running background tasks.
+- [Layout and Theming](docs/layout-and-theming.md): Flex layout, responsive screens, scrolling, OKLCH themes, design tokens, and fonts.
+- [Components](docs/components.md): Using `kit/ui` and `kit/x` widgets and writing custom controls.
+- [Input, Persistence, and Platforms](docs/input-and-platform.md): Keyboard shortcuts, gamepads, saving data, native dialogs, WebAssembly, and mobile builds.
+- [Graphics, Shaders, and Media](docs/graphics-and-media.md): `DrawCache`, fragment shaders, paint layers, video decoding, and audio output.
+- [Testing](docs/testing.md): Headless UI testing with `kittest`, conformance checks, and frame profiling.
+
+Internals:
+- [Architecture](docs/architecture.md): Frame lifecycle, focus and key dispatch, semantic model, and cost model.
+- [Pitfalls](docs/pitfalls.md): Common Gio and immediate-mode bugs and how to avoid them.
+- [Gio Fork](docs/gio-patches.md): Upstream sync workflow and summary of changes in `gio/`.
 
 ## Contributing
 

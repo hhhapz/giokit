@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Build the minimal static FFmpeg (plus dav1d) that `go build -tags
-# ffmpeg_static` links into the media module. See docs/static-ffmpeg.md.
+# ffmpeg_static` links into the media module. See docs/graphics-and-media.md.
 #
 #	./scripts/ffmpeg-static.sh            # into build/ffmpeg/<goos>-<goarch>
 #	FFMPEG_PREFIX=/opt/ff ./scripts/ffmpeg-static.sh

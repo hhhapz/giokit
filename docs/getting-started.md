@@ -2,16 +2,16 @@
 
 ## Setup
 
-Add `giokit` to your `go.mod`:
+Add `giokit` to a Go module:
 
-```go
-require github.com/hhhapz/giokit v0.0.0
-replace github.com/hhhapz/giokit => /path/to/giokit
+```sh
+go get github.com/hhhapz/giokit@latest
 ```
 
-`giokit` runs on macOS, Windows, Linux, BSD, and WebAssembly. It carries its own Gio fork: import Gio as `github.com/hhhapz/giokit/gio/...` (for example `github.com/hhhapz/giokit/gio/layout`), never `gioui.org`, which would link a second, incompatible Gio (see [gio-patches.md](gio-patches.md)). On Linux, either install `vulkan-headers` or pass `-tags novulkan` (OpenGL only). Wayland prefers Vulkan and falls back to OpenGL.
+Always import Gio packages from `github.com/hhhapz/giokit/gio/...` (for example `github.com/hhhapz/giokit/gio/layout` and `github.com/hhhapz/giokit/gio/widget`), never `gioui.org/...`.
 
-`media` links the system FFmpeg through `pkg-config` (on Windows, from MSYS2; on macOS, from Homebrew). To ship a binary without that dependency, build with `-tags ffmpeg_static` against the minimal static FFmpeg from `scripts/ffmpeg-static.sh` ([static-ffmpeg.md](static-ffmpeg.md)).
+- macOS, Windows, and WebAssembly require no extra system libraries.
+- Linux requires standard Gio windowing packages (Wayland or X11, XKB, EGL) plus `vulkan-headers` (or pass `-tags novulkan` for OpenGL-only builds).
 
 ## Opening a Window
 
@@ -19,8 +19,10 @@ Create a `*kit.App` with `kit.NewApp`, run `app.Run` on a goroutine, and call `k
 
 ```go
 func main() {
-	v := &view{th: kit.Dark()}
-	app := kit.NewApp("com.example.hello", "Hello", 640, 420)
+	th := kit.Dark()
+	v := &view{th: th}
+	app := kit.NewApp("com.example.notes", "Notes", 800, 560)
+	app.Background = th.Bg
 	go func() {
 		if err := app.Run(v.Frame); err != nil {
 			log.Fatal(err)
@@ -31,38 +33,55 @@ func main() {
 }
 ```
 
-The first argument to `kit.NewApp` is the platform application identifier (`"com.example.hello"`). `app.Run` runs the window loop and returns when the window closes; `kit.Main()` hands the main OS thread to the platform event loop.
+- `app.ID` (`"com.example.notes"`) identifies the app to the OS (bundle ID on macOS/iOS, package ID on Android, Wayland `app_id` / X11 class on Linux).
+- `app.Background` fills the window before each frame, including safe-area strips under mobile status and navigation bars.
+- `app.Run` returns when the window closes; put any shutdown cleanup right before `os.Exit(0)` because `kit.Main()` may never return on platforms where the OS owns the main thread.
 
-## The Frame Loop
+## Structuring `Frame`: Handle Input, Then Draw
 
-`giokit` calls your `Frame(gtx layout.Context)` function whenever input arrives, an animation ticks, or background work finishes. The UI is laid out from your Go structs on each frame.
+`giokit` calls your `Frame(gtx layout.Context)` function whenever input arrives, an animation ticks, or background work completes. Nothing in the widget tree is retained; you rebuild the layout from your struct fields on each frame.
 
-Every frame runs in two steps:
+Split every frame into two methods or blocks in strict order:
 
-1. Read pending clicks and events, and update your state.
-2. Lay out components from that state.
+1. **Handle input:** Check `Clicked(gtx)` and `Update(gtx)` on your state fields and mutate your model.
+2. **Lay out from state:** Construct component props from your updated model and lay them out.
 
 ```go
+type view struct {
+	app       *kit.App
+	th        *kit.Theme
+	lang      string
+	langState ui.SelectState
+	save      kit.Clickable
+	saved     bool
+}
+
 func (v *view) Frame(gtx layout.Context) {
-	// 1. Handle input.
+	v.handle(gtx)
+	v.layout(gtx)
+}
+
+func (v *view) handle(gtx layout.Context) {
 	if id, ok := v.langState.Update(gtx); ok {
 		v.lang = id
+		v.saved = false
 	}
 	if v.save.Clicked(gtx) {
-		v.saveChanges()
+		v.saved = true
 	}
+}
 
-	// 2. Lay out from state.
+func (v *view) layout(gtx layout.Context) {
 	th := v.th
+	langs := []ui.Choice{
+		{ID: "en", Label: "English"},
+		{ID: "fr", Label: "Français"},
+	}
 	kit.Fill(gtx, th.Bg, func(gtx layout.Context) layout.Dimensions {
-		langs := []ui.Choice{
-			{ID: "en", Label: "English"},
-			{ID: "fr", Label: "Français"},
-		}
 		return kit.Flex{Axis: layout.Vertical, Gap: kit.Space3, Pad: kit.Space6}.Layout(gtx, th,
-			kit.Rigid(func(gtx layout.Context) layout.Dimensions {
+			kit.Rigid(kit.Fixed(220, func(gtx layout.Context) layout.Dimensions {
 				return ui.Select{ID: "lang", Options: langs, Selected: v.lang}.Layout(gtx, th, &v.langState)
-			}),
+			})),
 			kit.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return ui.Button{ID: "save", Text: "Save", Style: ui.Solid}.Layout(gtx, th, &v.save)
 			}),
@@ -71,119 +90,76 @@ func (v *view) Frame(gtx layout.Context) {
 }
 ```
 
-Always handle input before drawing. Laying out a control before checking its input discards unread clicks and draws stale state for the rest of the frame.
+Never check `Clicked` or `Update` after laying out that widget: `Layout` discards unread clicks from the previous frame, and widgets already drawn earlier in the frame would display stale data.
 
-## State and Background Work
+## Managing State for Dynamic Lists (`kit.Pool`)
 
-Application state and component state (`kit.Clickable`, `ui.SelectState`, `widget.Editor`) live on your view struct and belong to the UI goroutine.
-
-For a dynamic list of items where each row needs its own widget state, store that state in a `kit.Pool[T]` keyed by a stable item ID and call `Sweep()` once per frame:
+Static controls keep their state as fields on your struct (`v.save`, `v.langState`). When you render a slice of records where each row has its own button, checkbox, or menu, keep per-row widget state in a `kit.Pool[T]` keyed by a stable record ID (never by slice index):
 
 ```go
-for _, item := range v.items {
-	if v.deleteBtns.Get(item.ID).Clicked(gtx) {
-		v.removeItem(item.ID)
-	}
+type todoView struct {
+	items   []Todo
+	doneBtn kit.Pool[kit.Clickable]
 }
-v.deleteBtns.Sweep()
+
+func (v *todoView) handle(gtx layout.Context) {
+	for i := range v.items {
+		id := v.items[i].ID
+		if v.doneBtn.Get(id).Clicked(gtx) {
+			v.items[i].Done = !v.items[i].Done
+		}
+	}
+	v.doneBtn.Sweep() // Drops entries unseen for 64 frames when items are deleted.
+}
 ```
 
-Run blocking I/O or background work off the UI goroutine with `kit.Spawn`:
+When a component is shown conditionally (`if v.editing { ... }`), still call its `Update(gtx)` unconditionally in `handle` so its state stays synchronized on the frame it appears.
+
+## Running Background Work (`kit.Spawn` and `app.Post`)
+
+All view structs and themes belong exclusively to the UI goroutine. Never run network calls, disk I/O, or slow queries directly inside `Frame`, and do not guard view fields with mutexes.
+
+Use `kit.Spawn` to run work on a background goroutine and deliver the result back on the UI goroutine before the next frame:
 
 ```go
-v.searchTask.Cancel()
-v.searchTask = kit.Spawn(v.app,
-	func(ctx context.Context) ([]Result, error) {
-		return searchDatabase(ctx, query)
-	},
-	func(results []Result, err error) {
-		v.results = results
-		v.err = err
-	},
-)
+func (v *searchView) startSearch(query string) {
+	v.task.Cancel() // Cancels any superseded search and suppresses its callback.
+	v.loading = true
+	v.task = kit.Spawn(v.app,
+		func(ctx context.Context) ([]Hit, error) {
+			return fetchHits(ctx, query)
+		},
+		func(hits []Hit, err error) {
+			v.loading = false
+			v.hits = hits
+			v.err = err
+		},
+	)
+}
 ```
 
-`Spawn` runs the work function on a background goroutine and delivers the result to the `done` callback on the UI goroutine before the next frame. Calling `Cancel()` on the returned `*kit.Task` cancels the context and drops the result. You can also post callbacks directly to the UI goroutine with `app.Post(fn)`.
+For long-lived event streams (websockets, file watchers, timers), call `app.Post(func() { ... })` from any goroutine to mutate view state on the UI goroutine and trigger a redraw.
 
-## Components and Layout
+## Writing Your First Test
 
-A component is a props struct laid out with a theme and a pointer to its state:
-
-```go
-ui.Checkbox{
-	ID:      "notifications",
-	Label:   "Enable desktop notifications",
-	Checked: v.notifications,
-}.Layout(gtx, th, &v.notificationsClick)
-```
-
-Props carry the current value (`Checked`, `Selected`, `Value`); the state pointer holds focus, scroll, and animation state across frames. The zero value of every state struct is ready to use, and state structs must not be copied after their first layout.
-
-Every interactive component takes an `ID` used by tests (`h.ClickID("notifications")`). Composite components name their sub-parts `<ID>/<part>` (`lang/field`, `lang/fr`).
-
-Use `kit.Flex` for row and column layouts with gaps, padding, surfaces, and size constraints:
+`kittest` runs your `Frame` function against a real offscreen GPU and Gio's input router without opening a window:
 
 ```go
-kit.Flex{
-	Axis:   layout.Horizontal,
-	Align:  layout.Middle,
-	Gap:    kit.Space2,
-	Pad:    kit.Space3,
-	Bg:     th.Panel,
-	Border: th.Border,
-	Radius: th.RadiusLg(),
-	FillW:  true,
-}.Layout(gtx, th,
-	kit.Rigid(func(gtx layout.Context) layout.Dimensions {
-		return th.Heading(gtx, "Project Settings")
-	}),
-	kit.Flexed(1, kit.Grow),
-	kit.Rigid(func(gtx layout.Context) layout.Dimensions {
-		return ui.Button{ID: "reset", Text: "Reset"}.Layout(gtx, th, &v.reset)
-	}),
-)
-```
-
-Spacing uses the `kit.SpaceN` scale (`kit.Space0p5` = 2dp, `kit.Space1` = 4dp, `kit.Space2` = 8dp, up to `kit.Space12` = 48dp) and scales with `th.Density`.
-
-## Themes and Fonts
-
-Build a theme once at startup with `kit.Dark()`, `kit.Light()`, `kit.Presets()`, or `kit.Generate(seed)`. Use `Derive` to adjust a theme for a subtree:
-
-```go
-compact := th.Derive(func(t *kit.Theme) {
-	t.Density = 0.85
-	t.Controls = kit.ControlSmall
-	t.Radius = 4
-})
-```
-
-To switch to another bundled font pair (`fonts.Go()`, `fonts.Inter()`, `fonts.Plex()`, or `fonts.Atkinson()`), call `th.UseFonts(fonts.Inter())` once at startup. Themes also import and export W3C Design Token JSON files with `kit.ThemeFromTokens` and `th.Tokens()`.
-
-## Keyboard Navigation
-
-Interactive controls are reachable with `Tab` and activated with `Enter` or `Space`. Collections (`SelectableList`, `Tree`, `DataTable`, `Tabs`, `Menu`) act as a single `Tab` stop and use arrow keys, `Home`/`End`, and type-ahead to move inside the group.
-
-Application commands go in a `kit.Actions` registry bound to shortcuts through a `kit.Keymap`, and `ui.CommandPalette` provides a searchable modal picker over those actions. In chord strings such as `"Shortcut+K"`, `"Shortcut"` maps to `Cmd` on macOS and `Ctrl` on Windows and Linux. A key written as a physical key code such as `"KeyQ"` binds by place on the keyboard, whatever the layout types there, for keys chosen for where they sit, like a game's WASD.
-
-## Testing
-
-`kittest` drives pointer and keyboard input through Gio's router and renders offscreen on a headless GPU context:
-
-```go
-func TestSettingsView(t *testing.T) {
-	v := newSettingsView()
-	h := kittest.NewT(t, 800, 600, v.Frame)
+func TestViewSavesLanguage(t *testing.T) {
+	v := &view{th: kit.Dark(), lang: "en"}
+	h := kittest.NewT(t, 640, 420, v.Frame)
 	h.Theme = v.th
 
 	h.ClickID("lang/field")
 	h.ClickID("lang/fr")
 	h.ClickRole(kit.RoleButton, "Save")
 
-	h.ExpectText("Saved")
-	h.ExpectClean()
-	h.ExpectTabReachable()
+	h.ExpectClean()        // Audits labels, hit target sizes, contrast, and stale frames.
+	h.ExpectTabReachable() // Verifies every enabled control is reachable via Tab.
 }
 ```
 
-See [testing.md](testing.md) for the full `kittest` reference.
+Where to go next:
+- [Layout and Theming](layout-and-theming.md) for multi-pane layouts, responsive breakpoints, scrolling, themes, and fonts.
+- [Components](components.md) for forms, tables, menus, dialogs, and building custom controls.
+- [Input, Persistence, and Platforms](input-and-platform.md) for shortcuts, gamepads, `kit/store`, native file choosers, and mobile/web builds.

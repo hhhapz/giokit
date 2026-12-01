@@ -1,7 +1,7 @@
 # giokit
 
 > [!WARNING]
-> **Work in progress:** `giokit` is under active development and pre-1.0. There are no tagged releases yet, and APIs may change before a stable release.
+> `giokit` is under active development and pre-1.0.
 
 `giokit` is a cross-platform UI toolkit for Go (desktop, mobile, and WebAssembly) built on [Gio](https://gioui.org) and modeled after [GPUI](https://www.gpui.rs/).
 

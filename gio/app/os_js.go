@@ -47,10 +47,12 @@ type window struct {
 	tarea                 js.Value
 	w                     *callbacks
 	redraw                js.Func
+	reorient              js.Func // giokit: draws once the orientation has locked
 	clipboardCallback     js.Func
 	requestAnimationFrame js.Value
 	browserHistory        js.Value
 	visualViewport        js.Value
+	safeArea              js.Value // giokit: a hidden element padded by the safe area
 	screenOrientation     js.Value
 	cleanfuncs            []func()
 	touches               []js.Value
@@ -59,7 +61,8 @@ type window struct {
 	requestFocus          bool
 
 	config    Config
-	inset     f32.Point
+	inset     f32.Point // right and bottom
+	lead      f32.Point // giokit: left and top
 	scale     float32
 	animating bool
 	// animRequested tracks whether a requestAnimationFrame callback
@@ -77,7 +80,15 @@ func newWindow(win *callbacks, options []Option) {
 	cont.Call("appendChild", cnv)
 	tarea := createTextArea(doc)
 	cont.Call("appendChild", tarea)
+	// giokit: CSS tells the safe area only through env(), so an unseen element
+	// takes it as padding. It is zero unless the page's viewport meta tag says
+	// viewport-fit=cover, without which the browser keeps the page clear itself.
+	probe := doc.Call("createElement", "div")
+	probe.Get("style").Set("cssText", "position:fixed;visibility:hidden;pointer-events:none;"+
+		"padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)")
+	cont.Call("appendChild", probe)
 	w := &window{
+		safeArea:  probe,
 		cnv:       cnv,
 		document:  doc,
 		tarea:     tarea,
@@ -99,7 +110,12 @@ func newWindow(win *callbacks, options []Option) {
 		w.screenOrientation = screen.Get("orientation")
 	}
 	w.redraw = w.funcOf(func(this js.Value, args []js.Value) interface{} {
+		w.animRequested = false // giokit: this is that request
 		w.draw(false)
+		return nil
+	})
+	w.reorient = w.funcOf(func(this js.Value, args []js.Value) interface{} {
+		w.draw(true)
 		return nil
 	})
 	w.clipboardCallback = w.funcOf(func(this js.Value, args []js.Value) interface{} {
@@ -196,6 +212,15 @@ func (w *window) addEventListeners() {
 		w.draw(true)
 		return nil
 	})
+	// giokit: turning a device half way round moves a cutout to the other side
+	// without resizing anything.
+	if w.screenOrientation.Truthy() {
+		w.addEventListener(w.screenOrientation, "change", func(this js.Value, args []js.Value) interface{} {
+			w.resize()
+			w.draw(true)
+			return nil
+		})
+	}
 	w.addEventListener(w.window, "contextmenu", func(this js.Value, args []js.Value) interface{} {
 		args[0].Call("preventDefault")
 		return nil
@@ -605,8 +630,17 @@ func (w *window) keyboard(hint key.InputHint) {
 
 func (w *window) keyEvent(e js.Value, ks key.State) {
 	k := e.Get("key").String()
-
-	if n, ok := translateKey(k); ok {
+	code := key.Code(e.Get("code").String())
+	if !code.Valid() {
+		code = ""
+	}
+	n, ok := translateKey(k)
+	if !ok && code.Name() != "" {
+		// giokit: a placed key with no name still arrives, as the number
+		// pad's 5 with Num Lock off ("Clear").
+		n, ok = code.Name(), true
+	}
+	if ok {
 		if ks == key.Press {
 			isMod := n == key.NameAlt || n == key.NameCommand || n == key.NameCtrl || n == key.NameShift || n == key.NameSuper
 			isFunc := n == key.NameUpArrow || n == key.NameDownArrow || n == key.NameLeftArrow || n == key.NameRightArrow ||
@@ -627,9 +661,7 @@ func (w *window) keyEvent(e js.Value, ks key.State) {
 			// giokit: key times, keeping the fraction of a millisecond.
 			Time: time.Duration(e.Get("timeStamp").Float() * float64(time.Millisecond)),
 		}
-		if c := key.Code(e.Get("code").String()); c.Valid() {
-			cmd.Code = c
-		}
+		cmd.Code = code
 		w.processEvent(cmd)
 	}
 }
@@ -929,7 +961,15 @@ func (w *window) EditorStateChanged(old, new editorState) {
 
 func (w *window) SetAnimating(anim bool) {
 	w.animating = anim
-	if anim && !w.animRequested {
+	if anim {
+		w.requestFrame()
+	}
+}
+
+// requestFrame asks for an animation frame unless one is pending: each extra
+// request would start another loop, drawing more than once a refresh (giokit).
+func (w *window) requestFrame() {
+	if !w.animRequested {
 		w.animRequested = true
 		w.requestAnimationFrame.Invoke(w.redraw)
 	}
@@ -1054,9 +1094,20 @@ func (w *window) resize() {
 		w.processEvent(ConfigEvent{Config: w.config})
 	}
 
+	// giokit: the safe area, and what the soft keyboard covers below and beside.
+	pad := w.window.Call("getComputedStyle", w.safeArea)
+	side := func(name string) float32 {
+		v := js.Global().Call("parseFloat", pad.Get(name)).Float()
+		if v != v { // NaN
+			return 0
+		}
+		return float32(v) * w.scale
+	}
+	w.lead = f32.Pt(side("paddingLeft"), side("paddingTop"))
+	w.inset = f32.Pt(side("paddingRight"), side("paddingBottom"))
 	if vx, vy := w.visualViewport.Get("width"), w.visualViewport.Get("height"); !vx.IsUndefined() && !vy.IsUndefined() {
-		w.inset.X = float32(w.config.Size.X) - float32(vx.Float())*w.scale
-		w.inset.Y = float32(w.config.Size.Y) - float32(vy.Float())*w.scale
+		w.inset.X = max(w.inset.X, float32(w.config.Size.X)-float32(vx.Float())*w.scale)
+		w.inset.Y = max(w.inset.Y, float32(w.config.Size.Y)-float32(vy.Float())*w.scale)
 	}
 
 	if w.config.Size.X == 0 || w.config.Size.Y == 0 {
@@ -1071,10 +1122,8 @@ func (w *window) draw(sync bool) {
 	if w.contextStatus == contextStatusLost {
 		return
 	}
-	anim := w.animating
-	w.animRequested = anim
-	if anim {
-		w.requestAnimationFrame.Invoke(w.redraw)
+	if w.animating {
+		w.requestFrame()
 	} else if !sync {
 		return
 	}
@@ -1098,6 +1147,8 @@ func (w *window) getConfig() (image.Point, Insets, unit.Metric) {
 	invscale := unit.Dp(1. / w.scale)
 	return image.Pt(w.config.Size.X, w.config.Size.Y),
 		Insets{
+			Top:    unit.Dp(w.lead.Y) * invscale,
+			Left:   unit.Dp(w.lead.X) * invscale,
 			Bottom: unit.Dp(w.inset.Y) * invscale,
 			Right:  unit.Dp(w.inset.X) * invscale,
 		}, unit.Metric{
@@ -1136,9 +1187,9 @@ func (w *window) orientation(mode Orientation) {
 	case AnyOrientation:
 		w.screenOrientation.Call("unlock")
 	case LandscapeOrientation:
-		w.screenOrientation.Call("lock", "landscape").Call("then", w.redraw)
+		w.screenOrientation.Call("lock", "landscape").Call("then", w.reorient)
 	case PortraitOrientation:
-		w.screenOrientation.Call("lock", "portrait").Call("then", w.redraw)
+		w.screenOrientation.Call("lock", "portrait").Call("then", w.reorient)
 	}
 }
 

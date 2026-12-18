@@ -28,6 +28,7 @@ import android.util.AttributeSet;
 import android.util.TypedValue;
 import android.view.Choreographer;
 import android.view.Display;
+import android.view.DisplayCutout;
 import android.view.KeyCharacterMap;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
@@ -197,6 +198,16 @@ public final class GioView extends SurfaceView implements Choreographer.FrameCal
 		   flags &= ~SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN;
 		}
 		this.setSystemUiVisibility(flags);
+		// giokit: before Android 15, a fullscreen window in landscape stops
+		// short of a display cutout unless it asks to reach beside it.
+		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+			Window window = ((Activity) this.getContext()).getWindow();
+			WindowManager.LayoutParams params = window.getAttributes();
+			params.layoutInDisplayCutoutMode = enabled
+				? WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+				: WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT;
+			window.setAttributes(params);
+		}
 	}
 
 	private enum Bar {
@@ -462,6 +473,16 @@ public final class GioView extends SurfaceView implements Choreographer.FrameCal
 	}
 
 	@Override protected boolean fitSystemWindows(Rect insets) {
+		// giokit: keep the cutout among the insets, whatever the bars do.
+		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && getRootWindowInsets() != null) {
+			DisplayCutout cutout = getRootWindowInsets().getDisplayCutout();
+			if (cutout != null) {
+				insets.top = Math.max(insets.top, cutout.getSafeInsetTop());
+				insets.right = Math.max(insets.right, cutout.getSafeInsetRight());
+				insets.bottom = Math.max(insets.bottom, cutout.getSafeInsetBottom());
+				insets.left = Math.max(insets.left, cutout.getSafeInsetLeft());
+			}
+		}
 		if (nhandle != 0) {
 			onWindowInsets(nhandle, insets.top, insets.right, insets.bottom, insets.left);
 		}

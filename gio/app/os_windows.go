@@ -322,15 +322,23 @@ func windowProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) uintptr
 		// Avoid flickering between GPU content and background color.
 		return windows.TRUE
 	case windows.WM_KEYDOWN, windows.WM_KEYUP, windows.WM_SYSKEYDOWN, windows.WM_SYSKEYUP:
-		if n, ok := convertKeyCode(wParam); ok {
+		var code key.Code
+		if lParam&(1<<24) == 0 { // not an extended key: the typing area
+			code = key.Code(keylayout.Evdev(uint32(lParam>>16) & 0xff))
+		}
+		n, ok := convertKeyCode(wParam)
+		if !ok && code.Name() != "" {
+			// giokit: a placed key with no name still arrives, as the number
+			// pad's 5 with Num Lock off (VK_CLEAR).
+			n, ok = code.Name(), true
+		}
+		if ok {
 			e := key.Event{
 				Name:      n,
+				Code:      code,
 				Modifiers: getModifiers(),
 				State:     key.Press,
 				Time:      windows.GetMessageTime(), // giokit: key times
-			}
-			if lParam&(1<<24) == 0 { // not an extended key: the typing area
-				e.Code = key.Code(keylayout.Evdev(uint32(lParam>>16) & 0xff))
 			}
 			if msg == windows.WM_KEYUP || msg == windows.WM_SYSKEYUP {
 				e.State = key.Release

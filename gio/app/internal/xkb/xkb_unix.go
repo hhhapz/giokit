@@ -198,6 +198,9 @@ func (x *Context) DispatchKey(keyCode uint32, state key.State) (symbol uint32, e
 	if !ok && code != "" {
 		name, ok = keysymName(sym) // é on bépo: still a key, for bindings by place
 	}
+	if !ok && code.Name() != "" { // the number pad's 5 with Num Lock off (KP_Begin)
+		name, ok = code.Name(), true
+	}
 	if ok {
 		cmd := key.Event{
 			Name:      name,

@@ -44,6 +44,9 @@ type App struct {
 	// Fullscreen opens the window fullscreen. On Android it hides the status
 	// and navigation bars, which a swipe from an edge shows for a moment.
 	Fullscreen bool
+	// Landscape holds a phone or tablet to landscape, either way up. A
+	// browser allows it only while fullscreen, and desktops ignore it.
+	Landscape bool
 	// OnPanic, if set, receives a panic from a Post callback (Spawn's done
 	// included) instead of letting it crash the program; the other queued
 	// callbacks still run. Log it and keep going, or show an error.
@@ -51,6 +54,8 @@ type App struct {
 
 	win      *app.Window
 	last     FrameStats // the last frame's build and submit times
+	// The strips of the last frame's window outside the safe area, in px.
+	lead, trail image.Point
 	mu       sync.Mutex
 	posts    []func()
 	running  []func()
@@ -250,6 +255,9 @@ func (a *App) Run(frame func(gtx layout.Context)) error {
 	if a.Fullscreen {
 		a.win.Option(app.Fullscreen.Option())
 	}
+	if a.Landscape {
+		a.win.Option(app.LandscapeOrientation.Option())
+	}
 	var ops op.Ops
 	var win Window
 	var pacing framePacing
@@ -273,6 +281,8 @@ func (a *App) Run(frame func(gtx layout.Context)) error {
 				barColor = bg
 				a.win.Option(app.StatusColor(bg), app.NavigationColor(bg))
 			}
+			a.lead = image.Pt(e.Metric.Dp(e.Insets.Left), e.Metric.Dp(e.Insets.Top))
+			a.trail = image.Pt(e.Metric.Dp(e.Insets.Right), e.Metric.Dp(e.Insets.Bottom))
 			ctx := app.NewContext(&ops, e)
 			if a.Background.A > 0 {
 				fillWindow(ctx, e, a.Background)
@@ -290,6 +300,13 @@ func (a *App) Run(frame func(gtx layout.Context)) error {
 		}
 	}
 }
+
+// Strips is how far the window reaches beyond the current frame's gtx, in px:
+// lead above and left of it, trail below and right. They are where the system
+// bars, a display cutout, a home indicator or a soft keyboard are. A frame may
+// paint into them, as a background does, but should keep controls out. Call it
+// on the UI goroutine.
+func (a *App) Strips() (lead, trail image.Point) { return a.lead, a.trail }
 
 // fillWindow fills the whole window with c, insets included. NewContext has
 // already moved the origin to the safe area's corner.

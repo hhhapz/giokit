@@ -26,6 +26,8 @@ jobs:
       # Mesa llvmpipe gives EGL surfaceless without a GPU. Fail, never skip,
       # if the headless context cannot be created.
       LIBGL_ALWAYS_SOFTWARE: "1"
+      # The runner has no X or Wayland session to autodetect an EGL platform.
+      EGL_PLATFORM: surfaceless
       KITTEST_REQUIRE_GPU: "1"
     steps:
       - uses: actions/checkout@v4

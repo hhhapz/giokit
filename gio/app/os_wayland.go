@@ -1650,6 +1650,7 @@ func (d *wlDisplay) dispatch() error {
 	dispFd := &pollfds[0]
 	if ret, err := C.wl_display_flush(d.disp); ret < 0 {
 		if err != syscall.EAGAIN {
+			C.wl_display_cancel_read(d.disp)
 			return fmt.Errorf("wayland: wl_display_flush failed: %v", err)
 		}
 		// EAGAIN means the output buffer was full. Poll for
@@ -1944,9 +1945,10 @@ func gio_onDataSourceSend(data unsafe.Pointer, source *C.struct_wl_data_source, 
 			content = []byte(passwordManagerHintValue)
 		}
 	}
+	f := os.NewFile(uintptr(fd), "clipboard")
 	go func() {
-		defer syscall.Close(int(fd))
-		syscall.Write(int(fd), content)
+		defer f.Close()
+		f.Write(content)
 	}()
 }
 
@@ -2076,21 +2078,19 @@ func (w *window) updateOutputs() {
 		for _, w2 := range conf.windows {
 			if w2 == w {
 				found = true
-				if conf.scale > scale {
-					scale = conf.scale
-				}
+				scale = max(scale, conf.scale)
 			}
 		}
 	}
-	if found && scale != w.scale {
+	if !found {
+		return
+	}
+	if scale != w.scale {
 		w.scale = scale
 		C.wl_surface_set_buffer_scale(w.surf, C.int32_t(w.scale))
-		w.reloadCursors()
-		w.draw(true)
+		w.reloadCursors() // giokit: cursor themes follow the output scale
 	}
-	if found {
-		w.draw(true)
-	}
+	w.draw(true)
 }
 
 func (w *window) getConfig() (image.Point, unit.Metric) {

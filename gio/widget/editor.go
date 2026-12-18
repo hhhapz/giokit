@@ -516,8 +516,7 @@ func (e *Editor) command(gtx layout.Context, k key.Event) (EditorEvent, bool) {
 			e.text.MoveWord(1*direction, selAct)
 		}
 	}
-	deleteWord := moveByWord && (k.Name == key.NameDeleteBackward || k.Name == key.NameDeleteForward)
-	if k.Modifiers.Contain(key.ModShortcut) && !deleteWord {
+	if k.Modifiers.Contain(key.ModShortcut) {
 		switch k.Name {
 		// Initiate a paste operation, by requesting the clipboard contents; other
 		// half is in Editor.processKey() under clipboard.Event.
@@ -556,7 +555,9 @@ func (e *Editor) command(gtx layout.Context, k key.Event) (EditorEvent, bool) {
 		case key.NameEnd:
 			e.text.MoveTextEnd(selAct)
 		}
-		return nil, false
+		// Fall through to processing by key name. This ensures that we correctly handle
+		// ModShortcutAlt key combinations on non-Apple platforms, where ModShortcut ==
+		// ModShortcutAlt.
 	}
 	switch k.Name {
 	case key.NameReturn, key.NameEnter:

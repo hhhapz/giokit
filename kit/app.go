@@ -52,15 +52,15 @@ type App struct {
 	// callbacks still run. Log it and keep going, or show an error.
 	OnPanic func(recovered any)
 
-	win      *app.Window
-	last     FrameStats // the last frame's build and submit times
+	win  *app.Window
+	last FrameStats // the last frame's build and submit times
 	// The strips of the last frame's window outside the safe area, in px.
 	lead, trail image.Point
-	mu       sync.Mutex
-	posts    []func()
-	running  []func()
-	inflight atomic.Int64 // Spawn work not yet posted back
-	blurred  atomic.Bool  // the window has lost focus (see Focused)
+	mu          sync.Mutex
+	posts       []func()
+	running     []func()
+	inflight    atomic.Int64 // Spawn work not yet posted back
+	blurred     atomic.Bool  // the window has lost focus (see Focused)
 }
 
 // FrameStats describes the last frame App drew, for performance overlays.

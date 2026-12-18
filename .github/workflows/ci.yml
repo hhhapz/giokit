@@ -62,9 +62,11 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      # Not go.mod's Go: upstream modules may need a newer one than our
+      # minimum just to be downloaded and read.
       - uses: actions/setup-go@v5
         with:
-          go-version-file: go.mod
+          go-version: stable
       - run: ./scripts/gio-sync.sh check
 
   # media is a separate module (cgo, FFmpeg), outside the root's ./...

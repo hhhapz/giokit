@@ -60,8 +60,14 @@ versions() { # "gio shader x cmd" from commit $1's gio/UPSTREAM
 }
 
 download() { # module version -> its directory in the module cache
-	(cd "$root" && GOFLAGS=-mod=mod go mod download -json "$1@$2") |
-		sed -n 's/^\t"Dir": "\(.*\)",$/\1/p'
+	local out
+	# go prints the failure as an "Error" field in the JSON, so surface it.
+	out=$(cd "$root" && GOFLAGS=-mod=mod go mod download -json "$1@$2") || {
+		sed -n 's/^\t"Error": "\(.*\)",\{0,1\}$/\1/p' <<<"$out" >&2
+		echo "cannot download $1@$2" >&2
+		return 1
+	}
+	sed -n 's/^\t"Dir": "\(.*\)",$/\1/p' <<<"$out"
 }
 
 snapshot() { # dest gio shader x cmd: write the rewritten upstream tree to dest

@@ -212,7 +212,8 @@ func TestShaderManyParams(t *testing.T) {
 	defer w.Release()
 	for i := range 8 {
 		px := img.RGBAAt(i*16+8, 8)
-		if px.R != 0xff || px.G != srgb8(.5) {
+		// Software rasterizers (llvmpipe) round the green channel by one.
+		if dg := int(px.G) - int(srgb8(.5)); px.R != 0xff || dg < -1 || dg > 1 {
 			t.Errorf("paint %d: %v, want red 255 and green %d", i, px, srgb8(.5))
 		}
 		if want := srgb8(float32(i) / 7); int(px.B)-int(want) < -1 || int(px.B)-int(want) > 1 {

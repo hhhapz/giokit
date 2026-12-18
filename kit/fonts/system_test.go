@@ -2,6 +2,8 @@ package fonts_test
 
 import (
 	"errors"
+	"os"
+	"runtime"
 	"testing"
 
 	"github.com/hhhapz/giokit/gio/layout"
@@ -20,6 +22,9 @@ func TestSystemCJK(t *testing.T) {
 	}
 	if err != nil {
 		t.Fatal(err)
+	}
+	if runtime.GOOS == "windows" && os.Getenv("CI") != "" {
+		t.Skip("the runner's system CJK font lacks Simplified Chinese glyphs")
 	}
 	th := kit.Dark()
 	f := fonts.Go()

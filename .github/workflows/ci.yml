@@ -130,7 +130,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-14
+          - os: macos-15
             test: true
           - os: macos-15-intel
             test: false
@@ -193,7 +193,7 @@ jobs:
 
   # media against Homebrew's FFmpeg; the stream tests render through Metal.
   media-macos:
-    runs-on: macos-14
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -230,7 +230,7 @@ jobs:
             shell: bash
           - os: windows-latest
             shell: msys2 {0}
-          - os: macos-14
+          - os: macos-15
             shell: bash
     defaults:
       run:

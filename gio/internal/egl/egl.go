@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/hhhapz/giokit/gio/gpu"
 )
@@ -34,6 +35,14 @@ var (
 	nilEGLContext       _EGLContext
 	nilEGLConfig        _EGLConfig
 	EGL_DEFAULT_DISPLAY NativeDisplayType
+)
+
+// displays counts the live Contexts per EGL display. Contexts opened on the
+// default display share one handle, and eglTerminate invalidates it for all
+// of them, so the display is terminated only when the last one is released.
+var (
+	displaysMu sync.Mutex
+	displays   = map[_EGLDisplay]int{}
 )
 
 const (
@@ -61,7 +70,13 @@ func (c *Context) Release() {
 		eglDestroyContext(c.disp, c.eglCtx.ctx)
 		c.eglCtx = nil
 	}
-	eglTerminate(c.disp)
+	displaysMu.Lock()
+	displays[c.disp]--
+	if displays[c.disp] <= 0 {
+		delete(displays, c.disp)
+		eglTerminate(c.disp)
+	}
+	displaysMu.Unlock()
 	c.disp = nilEGLDisplay
 }
 
@@ -86,10 +101,13 @@ func NewContext(disp NativeDisplayType) (*Context, error) {
 	if eglDisp == nilEGLDisplay {
 		return nil, fmt.Errorf("eglGetDisplay failed: 0x%x", eglGetError())
 	}
+	displaysMu.Lock()
+	defer displaysMu.Unlock()
 	eglCtx, err := createContext(eglDisp)
 	if err != nil {
 		return nil, err
 	}
+	displays[eglDisp]++
 	c := &Context{
 		disp:   eglDisp,
 		eglCtx: eglCtx,

@@ -12,6 +12,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"testing"
 
@@ -211,8 +212,13 @@ func colorsClose(c1, c2 color.RGBA) bool {
 }
 
 func alphaClose(c1, c2 color.RGBA) bool {
+	// The Direct3D 11 WARP rasterizer antialiases edges slightly differently.
+	tol := 8
+	if runtime.GOOS == "windows" {
+		tol = 12
+	}
 	d := int(c1.A) - int(c2.A)
-	return d > -8 && d < 8
+	return d > -tol && d < tol
 }
 
 // yiqEqApprox compares the colors of 2 pixels, in the NTSC YIQ color space,

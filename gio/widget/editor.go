@@ -555,7 +555,9 @@ func (e *Editor) command(gtx layout.Context, k key.Event) (EditorEvent, bool) {
 		case key.NameEnd:
 			e.text.MoveTextEnd(selAct)
 		}
-		return nil, false
+		// Fall through to processing by key name. This ensures that we correctly handle
+		// ModShortcutAlt key combinations on non-Apple platforms, where ModShortcut ==
+		// ModShortcutAlt.
 	}
 	switch k.Name {
 	case key.NameReturn, key.NameEnter:
@@ -589,12 +591,22 @@ func (e *Editor) command(gtx layout.Context, k key.Event) (EditorEvent, bool) {
 			}
 		}
 	case key.NameUpArrow:
-		e.text.MoveLines(-1, selAct)
+		if e.SingleLine {
+			e.text.MoveTextStart(selAct)
+		} else {
+			e.text.MoveLines(-1, selAct)
+		}
 	case key.NameDownArrow:
-		e.text.MoveLines(+1, selAct)
+		if e.SingleLine {
+			e.text.MoveTextEnd(selAct)
+		} else {
+			e.text.MoveLines(+1, selAct)
+		}
 	case key.NameLeftArrow:
 		if moveByWord {
 			e.text.MoveWord(-1*direction, selAct)
+		} else if selAct == selectionClear && e.text.SelectionLen() > 0 {
+			e.text.CollapseSelection(-direction)
 		} else {
 			if selAct == selectionClear {
 				e.text.ClearSelection()
@@ -604,6 +616,8 @@ func (e *Editor) command(gtx layout.Context, k key.Event) (EditorEvent, bool) {
 	case key.NameRightArrow:
 		if moveByWord {
 			e.text.MoveWord(1*direction, selAct)
+		} else if selAct == selectionClear && e.text.SelectionLen() > 0 {
+			e.text.CollapseSelection(direction)
 		} else {
 			if selAct == selectionClear {
 				e.text.ClearSelection()

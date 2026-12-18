@@ -226,7 +226,13 @@ func (r *renderer) pipelinesFor(sh *paint.Shader) *shaderPipelines {
 func (r *renderer) buildPipelines(p *shaderPipelines, src paint.ShaderSources) error {
 	s := &r.shaders
 	if s.vert == nil && s.vertErr == nil {
-		s.vert, s.vertErr = r.ctx.NewVertexShader(giokit.Shader_paint_vert)
+		// A failed driver returns a nil pointer: keep it out of the interface,
+		// or release's nil check would pass and call through it.
+		if vert, err := r.ctx.NewVertexShader(giokit.Shader_paint_vert); err != nil {
+			s.vertErr = err
+		} else {
+			s.vert = vert
+		}
 	}
 	if s.vertErr != nil {
 		return s.vertErr

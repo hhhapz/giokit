@@ -82,7 +82,13 @@ func (r *renderer) affineLayers() bool {
 	l := &r.affine
 	if !l.tried {
 		l.tried = true
-		l.vert, l.plain.err = r.ctx.NewVertexShader(giokit.Shader_layer_vert)
+		// A failed driver returns a nil pointer: keep it out of the interface,
+		// or release's nil check would pass and call through it.
+		vert, err := r.ctx.NewVertexShader(giokit.Shader_layer_vert)
+		l.plain.err = err
+		if err == nil {
+			l.vert = vert
+		}
 		if l.plain.err == nil {
 			l.plain.err = r.buildLayerPipelines(&l.plain, giokit.Shader_layer_frag)
 		}
